@@ -72,10 +72,12 @@ class _StreamHandler(_QuietHandler):
 
 class _UnauthorizedHandler(_QuietHandler):
     def do_POST(self) -> None:
+        body = b'{"error":{"message":"invalid credentials"}}'
         self.send_response(401)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(b'{"error":{"message":"invalid credentials"}}')
+        self.wfile.write(body)
 
 
 class MockServer:
