@@ -83,6 +83,8 @@ class HotkeyMessageLoopTests(unittest.TestCase):
             manager.stop()
 
 
+@unittest.skipUnless(sys.platform == "win32",
+                     "The raw-key poller is Windows-only")
 class HotkeyPollerTests(unittest.TestCase):
     def test_polling_detects_a_chord_once_per_press(self) -> None:
         state: dict[int, bool] = {}
