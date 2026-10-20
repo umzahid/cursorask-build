@@ -1,5 +1,6 @@
 # Runtime dependencies for the macOS build.
-# Windows uses only the Python standard library.
+# Voice adds numpy + sounddevice on both platforms.
+-r requirements-voice.txt
 pillow>=10.4
 pynput>=1.7.7
 pyobjc-framework-Cocoa>=10.3

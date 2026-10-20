@@ -67,6 +67,11 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("{query}", data["web_engine"])
         self.assertFalse(data["auto_capture"])
         self.assertEqual(data["region_hotkey"], DEFAULTS["region_hotkey"])
+        self.assertEqual(data["voice_enabled"], True)
+        self.assertEqual(data["voice_max_seconds"], 15)
+        self.assertEqual(
+            normalize({"voice_hotkey": " Ctrl+Alt+V "})["voice_hotkey"],
+            "ctrl+alt+v")
         self.assertEqual(
             normalize({"region_hotkey": " Ctrl+Shift+R "})["region_hotkey"],
             "ctrl+shift+r")

@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="open the settings dialog on start")
     parser.add_argument("--ask", default="", metavar="TEXT",
                         help="open the launcher with a question pre-filled")
+    parser.add_argument("--voice", action="store_true",
+                        help="open the voice agent and start listening")
     parser.add_argument("--hidden", action="store_true",
                         help="start in the background without opening the box")
     parser.add_argument("--status", action="store_true",
@@ -51,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
 
     from cursorask import __version__, winutil
     from cursorask.config import (Config, ConfigError, DEFAULT_HOTKEY,
-                                  DEFAULT_REGION_HOTKEY, default_config_path)
+                                  DEFAULT_REGION_HOTKEY, DEFAULT_VOICE_HOTKEY,
+                                  default_config_path)
     winutil.enable_dpi_awareness()
 
     if args.version:
@@ -79,16 +82,19 @@ def main(argv: list[str] | None = None) -> int:
             base_port = int(cfg.get("port"))
             configured = str(cfg.get("hotkey") or DEFAULT_HOTKEY)
             region = str(cfg.get("region_hotkey") or DEFAULT_REGION_HOTKEY)
+            voice = str(cfg.get("voice_hotkey") or DEFAULT_VOICE_HOTKEY)
         except (ConfigError, ValueError, OSError):
             base_port = 53911
             configured = DEFAULT_HOTKEY
             region = DEFAULT_REGION_HOTKEY
+            voice = DEFAULT_VOICE_HOTKEY
         port = find_instance(base_port)
         if port:
             print(f"CursorAsk is running (local handoff port {port}).")
             print(f"Open it with the hotkey ({pretty_hotkey(configured)}) "
                   "or by running run.bat.")
             print(f"Region screenshot hotkey: {pretty_hotkey(region)}.")
+            print(f"Voice hotkey: {pretty_hotkey(voice)}.")
             print(f"Log: {data_dir() / 'cursorask.log'}")
             print("Stop it with stop.bat.")
             return 0
@@ -116,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
         handoff = "settings"
     elif args.ask:
         handoff = "ask\t" + args.ask.replace("\t", " ").replace("\n", " ")[:800]
+    elif args.voice:
+        handoff = "voice"
     elif args.hidden:
         handoff = "noop"
     try:
@@ -132,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
             print("CursorAsk is already running; opened Settings.")
         elif args.ask:
             print("CursorAsk is already running; opened the launcher.")
+        elif args.voice:
+            print("CursorAsk is already running; started voice input.")
         elif args.hidden:
             print("CursorAsk is already running in the background.")
         else:
@@ -140,7 +150,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         app.run(open_settings=args.settings, prefill=args.ask,
-                open_launcher=not (args.settings or args.ask or args.hidden))
+                open_launcher=not (args.settings or args.ask or args.hidden
+                                   or args.voice),
+                open_voice=args.voice)
     except KeyboardInterrupt:
         app.shutdown()
     return 0

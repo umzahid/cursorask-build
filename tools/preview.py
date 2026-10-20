@@ -160,6 +160,10 @@ def make_overlay() -> Overlay:
         on_capture=lambda: None,
         on_remove_capture=lambda: None,
         on_settings=lambda: None,
+        on_voice=lambda: None,
+        on_voice_stop=lambda: None,
+        on_voice_cancel=lambda: None,
+        on_speak=lambda: None,
     )
     overlay = Overlay(callbacks, hide_on_focus_loss=False)
     overlay.show_launcher(fake_provider(), fake_capture())
@@ -233,6 +237,16 @@ def preview_thinking() -> None:
     overlay.mainloop()
 
 
+def preview_voice() -> None:
+    overlay = make_overlay()
+    overlay.set_voice_context(True)
+    overlay.begin_voice()
+    overlay.set_voice_level(0.65)
+    overlay.after(1200, lambda: (shoot_widget(overlay, "voice"),
+                                 overlay.destroy_launcher()))
+    overlay.mainloop()
+
+
 def preview_settings() -> None:
     root = tk.Tk()
     root.withdraw()
@@ -279,6 +293,7 @@ STATES = {
     "empty": preview_empty,
     "answer": preview_answer,
     "thinking": preview_thinking,
+    "voice": preview_voice,
     "web": preview_web,
     "error": preview_error,
     "connect": preview_connect,

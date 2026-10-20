@@ -3,24 +3,28 @@
 
 import os
 import sys
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import (collect_data_files, collect_dynamic_libs,
+                                     collect_submodules)
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 sys.path.insert(0, ROOT)
 from cursorask.config import VERSION  # noqa: E402
 
 hidden = collect_submodules("pynput")
-hidden += ["AppKit", "Quartz", "PIL.Image"]
+hidden += ["AppKit", "Quartz", "PIL.Image", "sounddevice", "numpy",
+           "_sounddevice_data"]
+VOICE_DATA = collect_data_files("sounddevice")
+VOICE_BINARIES = collect_dynamic_libs("sounddevice")
 
 a = Analysis(
     [os.path.join(ROOT, "cursor_ask.py")],
     pathex=[ROOT],
-    binaries=[],
+    binaries=VOICE_BINARIES,
     datas=[
         (os.path.join(ROOT, "assets"), "assets"),
         (os.path.join(ROOT, "README.md"), "."),
         (os.path.join(ROOT, "config.example.json"), "."),
-    ],
+    ] + VOICE_DATA,
     hiddenimports=hidden,
     hookspath=[],
     hooksconfig={},
@@ -74,6 +78,9 @@ app = BUNDLE(
         "CFBundlePackageType": "APPL",
         "LSMinimumSystemVersion": "11.0",
         "NSHighResolutionCapable": True,
+        "NSMicrophoneUsageDescription":
+            "CursorAsk uses the microphone to record your voice question for "
+            "speech-to-text. Audio is sent to OpenAI only when you use voice.",
         "NSAppleEventsUsageDescription":
             "CursorAsk uses accessibility access to listen for its global "
             "hotkeys. It does not control other apps.",

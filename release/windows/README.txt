@@ -8,8 +8,11 @@ QUICK START (PORTABLE)
 ----------------------
 1. Extract this whole folder somewhere (do not run the EXE from inside the zip).
 2. Run "app\CursorAsk.exe".
-3. Press Ctrl+Alt+Space to open the launcher, or Ctrl+Alt+R to drag-select a
-   region and open it with that crop attached.
+3. Press Ctrl+Alt+Space to open the launcher, Ctrl+Alt+R to drag-select a
+   region and open it with that crop attached, or Ctrl+Alt+V for the voice
+   agent.
+4. Voice questions need an OpenAI API key for speech-to-text and spoken
+   answers. Grant microphone access when Windows asks.
 
 INSTALL (SHORTCUTS + UNINSTALLER)
 ---------------------------------

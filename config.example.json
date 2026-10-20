@@ -1,6 +1,13 @@
 {
   "hotkey": "",
   "region_hotkey": "",
+  "voice_hotkey": "",
+  "voice_enabled": true,
+  "voice_auto_speak": true,
+  "voice_name": "nova",
+  "voice_stt_model": "gpt-4o-mini-transcribe",
+  "voice_tts_model": "gpt-4o-mini-tts",
+  "voice_base_url": "https://api.openai.com/v1",
   "provider": "auto",
   "model": "",
   "api_key": "",

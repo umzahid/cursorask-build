@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "CursorAsk"
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -24,6 +24,7 @@ IS_FROZEN = bool(getattr(sys, "frozen", False))
 # default on macOS while keeping the Windows behavior unchanged.
 DEFAULT_HOTKEY = "ctrl+shift+space" if sys.platform == "darwin" else "ctrl+alt+space"
 DEFAULT_REGION_HOTKEY = "ctrl+shift+r" if sys.platform == "darwin" else "ctrl+alt+r"
+DEFAULT_VOICE_HOTKEY = "ctrl+shift+v" if sys.platform == "darwin" else "ctrl+alt+v"
 
 PROVIDERS = ("auto", "openai", "deepseek", "gemini", "ollama", "custom")
 
@@ -55,6 +56,16 @@ DEFAULTS: dict[str, Any] = {
     # trigger
     "hotkey": DEFAULT_HOTKEY,
     "region_hotkey": DEFAULT_REGION_HOTKEY,
+    "voice_hotkey": DEFAULT_VOICE_HOTKEY,
+    # voice agent
+    "voice_enabled": True,
+    "voice_auto_speak": True,
+    "voice_name": "nova",
+    "voice_language": "",
+    "voice_stt_model": "gpt-4o-mini-transcribe",
+    "voice_tts_model": "gpt-4o-mini-tts",
+    "voice_base_url": "https://api.openai.com/v1",
+    "voice_max_seconds": 15,
     # model
     "provider": "auto",
     "model": "",
@@ -119,6 +130,9 @@ def normalize(raw: dict[str, Any] | None) -> dict[str, Any]:
     region_hotkey = str(
         data.get("region_hotkey") or DEFAULTS["region_hotkey"]).strip().lower()
     data["region_hotkey"] = region_hotkey or DEFAULTS["region_hotkey"]
+    voice_hotkey = str(
+        data.get("voice_hotkey") or DEFAULTS["voice_hotkey"]).strip().lower()
+    data["voice_hotkey"] = voice_hotkey or DEFAULTS["voice_hotkey"]
 
     provider = str(data.get("provider") or "auto").strip().lower()
     data["provider"] = provider if provider in PROVIDERS else "auto"
@@ -126,15 +140,22 @@ def normalize(raw: dict[str, Any] | None) -> dict[str, Any]:
     for key in ("model", "api_key", "base_url", "system_prompt", "web_engine"):
         data[key] = str(data.get(key) or "").strip()
     data["base_url"] = data["base_url"].rstrip("/")
+    for key in ("voice_name", "voice_language", "voice_stt_model",
+                "voice_tts_model", "voice_base_url"):
+        data[key] = str(data.get(key) or DEFAULTS[key]).strip()
+    data["voice_base_url"] = data["voice_base_url"].rstrip("/")
 
     data["temperature"] = _as_float(data.get("temperature"), 0.3, 0.0, 2.0)
     data["max_tokens"] = _as_int(data.get("max_tokens"), 1200, 64, 8192)
     data["timeout"] = _as_int(data.get("timeout"), 120, 10, 600)
     data["max_image_dim"] = _as_int(data.get("max_image_dim"), 1400, 400, 4096)
+    data["voice_max_seconds"] = _as_int(
+        data.get("voice_max_seconds"), 15, 3, 30)
     data["port"] = _as_int(data.get("port"), 53911, 1024, 65535)
 
     for key in ("auto_capture", "capture_active_window", "save_history",
-                "startup_toast", "hide_on_focus_loss", "send_screenshots"):
+                "startup_toast", "hide_on_focus_loss", "send_screenshots",
+                "voice_enabled", "voice_auto_speak"):
         data[key] = _as_bool(data.get(key), DEFAULTS[key])
 
     if "{query}" not in data["web_engine"]:

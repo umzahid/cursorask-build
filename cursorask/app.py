@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import socket
 import threading
 import time
+import tkinter as tk
 import webbrowser
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from . import voice as voice_io
 from . import winutil
 from .capture import Bitmap, Capture, CaptureError, grab_monitor, grab_window
-from .config import (Config, DEFAULT_HOTKEY, DEFAULT_REGION_HOTKEY, data_dir,
-                     history_path)
+from .config import (Config, DEFAULT_HOTKEY, DEFAULT_REGION_HOTKEY,
+                     DEFAULT_VOICE_HOTKEY, VERSION, data_dir, history_path)
 from .hotkey import HotkeyManager, HotkeyPoller, pretty_hotkey
 from .providers import (ChatCancelled, ChatRequest, Provider, ProviderError,
                         build_system_prompt, resolve_provider, stream_answer,
@@ -195,6 +198,19 @@ class CursorAskApp:
         self._region_specs: list[str] = []
         self._region_manager: HotkeyManager | None = None
         self._region_in_progress = False
+        self._active_voice_hotkey = ""
+        self._voice_hotkey_error = ""
+        self._voice_specs: list[str] = []
+        self._voice_manager: HotkeyManager | None = None
+        self._voice_recorder: voice_io.VoiceRecorder | None = None
+        self._voice_busy = False
+        self._voice_opened_overlay = False
+        self._voice_submit_depth = 0
+        self._voice_requested_speak = False
+        self._voice_generation = 0
+        self._voice_error_job: str | None = None
+        self._speech_player = voice_io.SpeechPlayer(
+            on_error=lambda message: self.queue.put(("speech_error", message)))
         self._poller: HotkeyPoller | None = None
         self._hotkey_lock = threading.Lock()
         self._last_hotkey_at = 0.0
@@ -208,6 +224,10 @@ class CursorAskApp:
             on_capture=self._recapture,
             on_remove_capture=self._remove_capture,
             on_settings=self.open_settings,
+            on_voice=self._start_voice,
+            on_voice_stop=self._stop_voice,
+            on_voice_cancel=self._cancel_voice,
+            on_speak=self._speak_last_answer,
         )
         self.overlay = Overlay(
             self.callbacks,
@@ -229,18 +249,21 @@ class CursorAskApp:
 
         self._register_startup_hotkeys()
         LOG.info("CursorAsk %s started on port %s (hotkey=%s)",
-                 "1.0", self.instance.port, self._active_hotkey or "none")
+                 VERSION, self.instance.port, self._active_hotkey or "none")
 
     # -- lifecycle ---------------------------------------------------------
 
     def run(self, open_settings: bool = False,
-            prefill: str = "", open_launcher: bool = True) -> None:
+            prefill: str = "", open_launcher: bool = True,
+            open_voice: bool = False) -> None:
         self.overlay.after(40, self._pump)
         self.overlay.after(650, self._announce_startup)
         if open_settings:
             self.overlay.after(300, self.open_settings)
         elif prefill:
             self.overlay.after(300, lambda: self.activate(prefill=prefill))
+        elif open_voice:
+            self.overlay.after(300, self._start_voice)
         elif open_launcher:
             self.overlay.after(300, self.activate)
         try:
@@ -253,6 +276,10 @@ class CursorAskApp:
             return
         self._closing = True
         self._cancel_chat(show_ui=False, restore_turn=False)
+        if self._voice_recorder is not None:
+            self._voice_recorder.cancel()
+            self._voice_recorder = None
+        self._speech_player.stop()
         if self._poller is not None:
             self._poller.stop()
             self._poller = None
@@ -262,6 +289,9 @@ class CursorAskApp:
         if self._region_manager is not None:
             self._region_manager.stop()
             self._region_manager = None
+        if self._voice_manager is not None:
+            self._voice_manager.stop()
+            self._voice_manager = None
         if self.instance is not None:
             self.instance.stop()
         if self._settings is not None:
@@ -317,7 +347,30 @@ class CursorAskApp:
                 LOG.warning("Region screenshot hotkey unavailable: %s",
                             self._region_hotkey_error)
         self._region_specs = region_specs
-        self._start_poller([*specs, *region_specs])
+
+        voice_spec = str(self.config.get("voice_hotkey")
+                         or DEFAULT_VOICE_HOTKEY)
+        voice_specs: list[str] = []
+        if voice_spec in specs or voice_spec in region_specs:
+            self._voice_hotkey_error = (
+                "The voice shortcut must differ from the main and region hotkeys.")
+            LOG.warning("Voice hotkey conflicts with another CursorAsk hotkey: %s",
+                        voice_spec)
+        else:
+            voice_specs = [voice_spec]
+            voice_manager = self._start_manager(voice_specs)
+            self._voice_manager = voice_manager
+            self._active_voice_hotkey = voice_manager.registered
+            self._voice_hotkey_error = voice_manager.error
+            if voice_manager.registered:
+                LOG.info("Voice hotkey: %s",
+                         pretty_hotkey(voice_manager.registered))
+            else:
+                LOG.warning("Voice hotkey unavailable: %s",
+                            self._voice_hotkey_error)
+        self._voice_specs = voice_specs
+        self._start_poller([*specs, *region_specs, *voice_specs])
+
     def _start_poller(self, specs: list[str]) -> None:
         if not winutil.IS_WINDOWS:
             return
@@ -340,7 +393,10 @@ class CursorAskApp:
             if now - self._last_hotkey_at < 0.35:
                 return
             self._last_hotkey_at = now
-        if spec in self._region_specs:
+        if spec in self._voice_specs:
+            LOG.info("Voice hotkey event: %s", spec)
+            self.queue.put(("voice",))
+        elif spec in self._region_specs:
             LOG.info("Region hotkey event: %s", spec)
             self.queue.put(("region",))
         else:
@@ -421,6 +477,35 @@ class CursorAskApp:
         if kind == "region":
             self._capture_region_from_hotkey()
             return
+        if kind == "voice":
+            self._start_voice()
+            return
+        if kind == "voice_level":
+            if (self._voice_busy and len(item) > 2
+                    and item[1] == self._voice_generation
+                    and self.overlay.is_visible):
+                self.overlay.set_voice_level(float(item[2]))
+            return
+        if kind == "voice_done":
+            if len(item) > 2 and item[1] == self._voice_generation:
+                self._voice_done(item[2])
+            return
+        if kind == "voice_error":
+            if len(item) > 2 and item[1] == self._voice_generation:
+                self._voice_failed(str(item[2]))
+            return
+        if kind == "voice_text":
+            if len(item) > 2 and item[1] == self._voice_generation:
+                self._voice_transcribed(str(item[2]))
+            return
+        if kind == "speech_error":
+            LOG.warning("Speech playback error: %s", item[1])
+            try:
+                Toast(self.overlay, "Couldn’t play the answer", str(item[1]),
+                      accent=T.WARN, duration=4200)
+            except Exception:
+                pass
+            return
         if kind == "command":
             command = item[1]
             if command == "show":
@@ -431,6 +516,8 @@ class CursorAskApp:
                 self.activate(prefill=command[4:][:2000])
             elif command == "region":
                 self._capture_region_from_hotkey()
+            elif command == "voice":
+                self._start_voice()
             elif command == "toggle":
                 self.toggle_launcher()
             elif command == "quit":
@@ -450,6 +537,10 @@ class CursorAskApp:
             LOG.info("Answer received in %.1fs (%d chars)", elapsed, len(answer))
             if pending and self.config.get("save_history"):
                 self._save_history(pending, answer)
+            should_speak = self._voice_requested_speak
+            self._voice_requested_speak = False
+            if should_speak and self.config.get("voice_auto_speak"):
+                self._speak_answer(answer)
             return
         if kind == "error":
             _, request, message = item
@@ -458,6 +549,7 @@ class CursorAskApp:
             self.chat_request = None
             pending = self._pending
             self._pending = None
+            self._voice_requested_speak = False
             if pending and self.turns and self.turns[-1]["role"] == "user":
                 self.turns.pop()
             LOG.warning("Provider error: %s", message)
@@ -472,6 +564,7 @@ class CursorAskApp:
             if request is self.chat_request:
                 self.chat_request = None
                 self._pending = None
+                self._voice_requested_speak = False
                 if self.overlay.is_visible:
                     self.overlay.show_stopped()
             return
@@ -513,6 +606,8 @@ class CursorAskApp:
 
     def hide_launcher(self) -> None:
         LOG.info("hide_launcher")
+        self._cancel_voice(quiet=True)
+        self._speech_player.stop()
         self._cancel_chat(show_ui=False, restore_turn=False)
         self.overlay.hide()
         self.turns = []
@@ -567,6 +662,9 @@ class CursorAskApp:
 
     def _start_region_capture(self, from_hotkey: bool) -> None:
         if self._closing or self._region_in_progress:
+            return
+        if self._voice_busy or self.overlay._voice_active:
+            LOG.debug("Region capture ignored while voice is active")
             return
         if not from_hotkey and not self.overlay.is_visible:
             return
@@ -629,9 +727,240 @@ class CursorAskApp:
 
         self.overlay.after(170, show_selector)
 
+    # -- voice agent -------------------------------------------------------
+
+    def _voice_key(self) -> str:
+        provider = str(self.config.get("provider") or "auto").lower()
+        own = str(self.config.get("api_key") or "").strip()
+        if provider in ("openai", "auto") and own:
+            return own
+        return (os.environ.get("OPENAI_API_KEY", "").strip()
+                or self.config.key_for("openai"))
+
+    def _start_voice(self) -> None:
+        if self._closing or self._region_in_progress:
+            return
+        if self._voice_busy:
+            self._stop_voice()
+            return
+        if self.overlay._voice_active:
+            self._cancel_voice(quiet=True)
+        if self._voice_error_job:
+            try:
+                self.overlay.after_cancel(self._voice_error_job)
+            except tk.TclError:
+                pass
+            self._voice_error_job = None
+        if not self.config.get("voice_enabled"):
+            Toast(self.overlay, "Voice is off",
+                  "Turn on the voice agent in Settings to use the microphone.",
+                  accent=T.WARN, duration=4500)
+            return
+        if self._settings is not None:
+            return
+        if not voice_io.available():
+            Toast(self.overlay, "Voice audio unavailable",
+                  "This build could not load the microphone libraries. "
+                  "Reinstall the voice-enabled build.",
+                  accent=T.ERROR, duration=6000)
+            return
+        key = self._voice_key()
+        if not key:
+            Toast(self.overlay, "Voice needs OpenAI",
+                  "Add an OpenAI API key in Settings (speech-to-text and "
+                  "text-to-speech use OpenAI audio).",
+                  accent=T.WARN, duration=6000)
+            self.overlay.after(250, self.open_settings)
+            return
+        provider = resolve_provider(self.config)
+        self.provider = provider
+        if not provider.usable:
+            Toast(self.overlay, "Connect a model first",
+                  "Voice can transcribe, but there is no model to answer. "
+                  "Connect one in Settings.",
+                  accent=T.WARN, duration=5000)
+            self.activate()
+            return
+
+        self._cancel_chat(show_ui=False, restore_turn=False)
+        self._speech_player.stop()
+        self._voice_requested_speak = False
+        self._voice_generation += 1
+        generation = self._voice_generation
+        was_visible = self.overlay.is_visible
+        self._voice_opened_overlay = not was_visible
+        if was_visible:
+            self.overlay.begin_voice()
+            self.overlay.set_voice_context(self.capture is not None)
+        else:
+            self.turns = []
+            self._pending = None
+            self._last_answer = ""
+            self.capture = None
+            if self.config.get("auto_capture"):
+                try:
+                    self.capture = self._capture_now()
+                except Exception as exc:
+                    LOG.warning("Voice capture failed: %s", exc)
+            self.overlay.show_launcher(self.provider, self.capture,
+                                       mode="ask", voice=True)
+            self.overlay.set_voice_context(self.capture is not None)
+        self._voice_busy = True
+        self.overlay.set_voice_state("listening")
+        self._voice_recorder = voice_io.VoiceRecorder(
+            on_level=lambda level: self.queue.put(
+                ("voice_level", generation, level)),
+            on_done=lambda wav, _duration: self.queue.put(
+                ("voice_done", generation, wav)),
+            on_error=lambda message: self.queue.put(
+                ("voice_error", generation, message)),
+            max_seconds=int(self.config.get("voice_max_seconds")),
+        )
+        self._voice_recorder.start()
+        LOG.info("Voice listening started")
+
+    def _stop_voice(self) -> None:
+        if not self._voice_busy:
+            if self.overlay._voice_active:
+                self._cancel_voice()
+            return
+        if not self._voice_recorder:
+            return
+        self.overlay.set_voice_state("transcribing")
+        self._voice_recorder.stop()
+        LOG.info("Voice recording stopped manually")
+
+    def _cancel_voice(self, quiet: bool = False) -> None:
+        self._voice_generation += 1
+        self._voice_busy = False
+        if self._voice_error_job:
+            try:
+                self.overlay.after_cancel(self._voice_error_job)
+            except tk.TclError:
+                pass
+            self._voice_error_job = None
+        if self._voice_recorder is not None:
+            self._voice_recorder.cancel()
+            self._voice_recorder = None
+        if self.overlay._voice_active:
+            self.overlay.end_voice()
+        opened = self._voice_opened_overlay
+        self._voice_opened_overlay = False
+        if not quiet and opened:
+            self.hide_launcher()
+
+    def _voice_done(self, wav: bytes) -> None:
+        if not self._voice_busy:
+            return
+        self._voice_recorder = None
+        self.overlay.set_voice_state("transcribing")
+        generation = self._voice_generation
+        key = self._voice_key()
+        base = str(self.config.get("voice_base_url"))
+        model = str(self.config.get("voice_stt_model"))
+        language = str(self.config.get("voice_language") or "")
+
+        def worker() -> None:
+            try:
+                text = voice_io.transcribe(
+                    wav, key, model=model, base_url=base, language=language)
+            except voice_io.VoiceError as exc:
+                self.queue.put(("voice_error", generation, str(exc)))
+            except Exception as exc:
+                LOG.exception("Voice transcription failed")
+                self.queue.put(("voice_error", generation,
+                                f"Speech-to-text failed. ({exc})"))
+            else:
+                self.queue.put(("voice_text", generation, text))
+
+        threading.Thread(target=worker, name="CursorAskTranscribe",
+                         daemon=True).start()
+
+    def _voice_transcribed(self, text: str) -> None:
+        if not self._voice_busy:
+            return
+        self._voice_busy = False
+        self._voice_recorder = None
+        self.overlay.end_voice()
+        self.overlay.set_query(text)
+        self._voice_requested_speak = True
+        self._voice_submit_depth = 1
+        try:
+            self._on_submit(text, "ask")
+        finally:
+            self._voice_submit_depth = 0
+        if self.chat_request is None:
+            self._voice_requested_speak = False
+        LOG.info("Voice question: %s", text)
+
+    def _voice_failed(self, message: str) -> None:
+        if not self._voice_busy:
+            return
+        self._voice_busy = False
+        self._voice_recorder = None
+        self._voice_generation += 1
+        LOG.warning("Voice failed: %s", message)
+        if self.overlay.is_visible and self.overlay._voice_active:
+            self.overlay.set_voice_state("error", message)
+            self._voice_error_job = self.overlay.after(
+                2300, self._close_voice_error)
+        else:
+            Toast(self.overlay, "Voice unavailable", message,
+                  accent=T.ERROR, duration=5500)
+
+    def _close_voice_error(self) -> None:
+        self._voice_error_job = None
+        if self.overlay._voice_active:
+            self.overlay.end_voice()
+        opened = self._voice_opened_overlay
+        self._voice_opened_overlay = False
+        if opened:
+            self.hide_launcher()
+
+    def _speak_last_answer(self) -> None:
+        if not self._last_answer.strip():
+            Toast(self.overlay, "No answer to read yet",
+                  "Ask a question first, then press Speak.",
+                  accent=T.WARN, duration=3500)
+            return
+        self._speak_answer(self._last_answer)
+
+    def _speak_answer(self, answer: str) -> None:
+        spoken = voice_io.clean_for_speech(answer)
+        if not spoken:
+            return
+        key = self._voice_key()
+        if not key:
+            Toast(self.overlay, "Voice needs OpenAI",
+                  "Add an OpenAI API key in Settings to read answers aloud.",
+                  accent=T.WARN, duration=5000)
+            return
+        base = str(self.config.get("voice_base_url"))
+        model = str(self.config.get("voice_tts_model"))
+        voice_name = str(self.config.get("voice_name") or "nova")
+        self._speech_player.stop()
+
+        def worker() -> None:
+            try:
+                wav = voice_io.synthesize(
+                    spoken, key, model=model, voice=voice_name, base_url=base)
+            except voice_io.VoiceError as exc:
+                self.queue.put(("speech_error", str(exc)))
+            except Exception as exc:
+                LOG.exception("Speech synthesis failed")
+                self.queue.put(("speech_error", f"Text-to-speech failed. ({exc})"))
+            else:
+                self._speech_player.speak(wav)
+
+        threading.Thread(target=worker, name="CursorAskSpeak",
+                         daemon=True).start()
+
     # -- submitting --------------------------------------------------------
 
     def _on_submit(self, text: str, mode: str) -> None:
+        if not self._voice_submit_depth:
+            self._voice_requested_speak = False
+            self._speech_player.stop()
         if mode == "web":
             if not text.strip():
                 self.overlay.flash_entry_hint("Type a search or a URL first")
@@ -735,6 +1064,7 @@ class CursorAskApp:
                  " with screenshot" if use_image else "")
 
     def _stop_clicked(self) -> None:
+        self._speech_player.stop()
         self._cancel_chat(show_ui=True, restore_turn=True)
 
     def _cancel_chat(self, show_ui: bool, restore_turn: bool) -> None:
@@ -760,6 +1090,8 @@ class CursorAskApp:
 
     def _new_conversation(self) -> None:
         self._cancel_chat(show_ui=False, restore_turn=True)
+        self._speech_player.stop()
+        self._voice_requested_speak = False
         self.turns = []
         self._pending = None
         self.overlay.start_new()
@@ -768,6 +1100,8 @@ class CursorAskApp:
 
     def open_settings(self) -> None:
         LOG.info("Opening settings")
+        if self._voice_busy or self.overlay._voice_active:
+            self._cancel_voice()
         if self._settings is not None:
             try:
                 if self._settings.winfo_exists():
@@ -855,7 +1189,8 @@ class CursorAskApp:
         self.overlay._hide_on_focus_loss = bool(self.config.get("hide_on_focus_loss"))
         if hotkey_changed:
             self._main_specs = [new_hotkey, *self.FALLBACK_HOTKEYS]
-            self._start_poller([*self._main_specs, *self._region_specs])
+            self._start_poller([*self._main_specs, *self._region_specs,
+                                *self._voice_specs])
         LOG.info("Settings saved (provider=%s, hotkey=%s)",
                  self.provider.kind, self._active_hotkey)
         try:

@@ -3,18 +3,22 @@
 
 import os
 
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
+
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+VOICE_DATA = collect_data_files("sounddevice")
+VOICE_BINARIES = collect_dynamic_libs("sounddevice")
 
 a = Analysis(
     [os.path.join(ROOT, "cursor_ask.py")],
     pathex=[ROOT],
-    binaries=[],
+    binaries=VOICE_BINARIES,
     datas=[
         (os.path.join(ROOT, "assets"), "assets"),
         (os.path.join(ROOT, "README.md"), "."),
         (os.path.join(ROOT, "config.example.json"), "."),
-    ],
-    hiddenimports=[],
+    ] + VOICE_DATA,
+    hiddenimports=["sounddevice", "numpy", "_sounddevice_data"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

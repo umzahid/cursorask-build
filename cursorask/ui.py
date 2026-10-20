@@ -88,6 +88,8 @@ class Fonts:
         self.toast_title = tkfont.Font(root=root, family=UI_FAMILY, size=9,
                                        weight="bold")
         self.toast_body = tkfont.Font(root=root, family=UI_FAMILY, size=8)
+        self.voice_title = tkfont.Font(root=root, family=UI_FAMILY, size=15,
+                                       weight="bold")
         self.micro = self.label
         self.micro_bold = self.label_bold
 
@@ -275,6 +277,266 @@ class Toggle(tk.Canvas):
         self._draw()
 
 
+class MicOrb(tk.Canvas):
+    """Small microphone orb used in the composer."""
+
+    def __init__(self, master: tk.Misc, command: Callable[[], None], *,
+                 bg: str, size: int = 28):
+        super().__init__(master, width=size, height=size, bg=bg,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._command = command
+        self._size = size
+        self._shape = draw_round_rect(self, 1, 1, size - 1, size - 1,
+                                      size / 2, fill=T.FIELD, outline=T.BORDER)
+        cx = size / 2
+        draw_round_rect(self, cx - 3.5, 7, cx + 3.5, 17, 3.5,
+                        fill=T.ACCENT, outline="")
+        self.create_arc(cx - 7, 10, cx + 7, 22, start=200, extent=140,
+                        style="arc", outline=T.ACCENT, width=2)
+        self.create_line(cx, 21, cx, 24, fill=T.ACCENT, width=2)
+        self.create_line(cx - 4, 24, cx + 4, 24, fill=T.ACCENT, width=2)
+        self.bind("<Button-1>", lambda _e: self._command())
+        self.bind("<Enter>", lambda _e: self._hover(True))
+        self.bind("<Leave>", lambda _e: self._hover(False))
+
+    def _hover(self, active: bool) -> None:
+        self.itemconfigure(self._shape, outline=T.ACCENT if active else T.BORDER,
+                           fill=T.FIELD_HOVER if active else T.FIELD)
+
+
+class VoiceOrb(tk.Canvas):
+    """Glowing voice orb with a pulsing ring and a microphone glyph."""
+
+    def __init__(self, master: tk.Misc, *, bg: str, size: int = 88):
+        super().__init__(master, width=size, height=size, bg=bg,
+                         highlightthickness=0, bd=0)
+        self._size = size
+        self._level = 0.0
+        self._phase = 0.0
+        self._state = "listening"
+        self._job: str | None = None
+        self._running = False
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        self._tick()
+
+    def stop(self) -> None:
+        self._running = False
+        if self._job:
+            try:
+                self.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
+
+    def set_level(self, level: float) -> None:
+        self._level = max(0.0, min(1.0, float(level)))
+
+    def set_state(self, state: str) -> None:
+        self._state = state
+        self._draw()
+
+    def _tick(self) -> None:
+        self._job = None
+        if not self._running:
+            return
+        self._phase += 0.17
+        self._draw()
+        try:
+            self._job = self.after(55, self._tick)
+        except tk.TclError:
+            pass
+
+    def _draw(self) -> None:
+        self.delete("all")
+        size = self._size
+        cx = cy = size / 2
+        if self._state == "error":
+            first, second = T.ERROR, T.WARN
+        elif self._state == "transcribing":
+            first, second = T.ACCENT2, T.LINK
+        else:
+            first, second = T.ACCENT, T.ACCENT2
+        pulse = math.sin(self._phase) * 2.2 + self._level * 4.0
+        for index, radius in enumerate((36, 31, 26)):
+            ratio = 0.78 - index * 0.12
+            fill = _mix_color(second if index % 2 else first, T.FIELD, ratio)
+            outline = _mix_color(first, T.BG, 0.35 + index * 0.15)
+            self.create_oval(cx - radius - pulse, cy - radius - pulse,
+                             cx + radius + pulse, cy + radius + pulse,
+                             fill=fill, outline=outline, width=1)
+        core = 20
+        self.create_oval(cx - core, cy - core, cx + core, cy + core,
+                         fill=_mix_color(first, T.FIELD, 0.18),
+                         outline=T.ACCENT_HOVER, width=1)
+        # Compact microphone glyph.
+        draw_round_rect(self, cx - 4, cy - 13, cx + 4, cy + 2, 4,
+                        fill=T.ON_ACCENT, outline="")
+        self.create_arc(cx - 8, cy - 9, cx + 8, cy + 6, start=200, extent=140,
+                        style="arc", outline=T.ON_ACCENT, width=2)
+        self.create_line(cx, cy + 5, cx, cy + 9, fill=T.ON_ACCENT, width=2)
+        self.create_line(cx - 4, cy + 9, cx + 4, cy + 9,
+                         fill=T.ON_ACCENT, width=2)
+
+
+class Waveform(tk.Canvas):
+    """Animated voice waveform bars."""
+
+    def __init__(self, master: tk.Misc, *, bg: str, height: int = 36,
+                 bars: int = 30):
+        super().__init__(master, height=height, bg=bg, bd=0,
+                         highlightthickness=0)
+        self._height = height
+        self._bars_count = bars
+        self._bars: list[int] = []
+        self._phase = 0.0
+        self._level = 0.0
+        self._state = "listening"
+        self._job: str | None = None
+        self._running = False
+        self.bind("<Configure>", lambda _e: self._rebuild())
+
+    def _rebuild(self) -> None:
+        self.delete("all")
+        self._bars = []
+        width = max(80, self.winfo_width())
+        count = max(12, min(self._bars_count, width // 7))
+        gap = width / count
+        for index in range(count):
+            x = gap * (index + 0.5)
+            item = self.create_line(x, self._height / 2, x, self._height / 2,
+                                    width=2, capstyle=tk.ROUND,
+                                    fill=_mix_color(T.ACCENT, T.ACCENT2,
+                                                    index / max(1, count - 1)))
+            self._bars.append(item)
+
+    def start(self) -> None:
+        if self._running:
+            return
+        self._running = True
+        if not self._bars:
+            self._rebuild()
+        self._tick()
+
+    def stop(self) -> None:
+        self._running = False
+        if self._job:
+            try:
+                self.after_cancel(self._job)
+            except tk.TclError:
+                pass
+            self._job = None
+
+    def set_level(self, level: float) -> None:
+        self._level = max(0.0, min(1.0, float(level)))
+
+    def set_state(self, state: str) -> None:
+        self._state = state
+
+    def _tick(self) -> None:
+        self._job = None
+        if not self._running:
+            return
+        self._phase += 0.2
+        for index, item in enumerate(self._bars):
+            if self._state == "transcribing":
+                amplitude = 0.10 + 0.10 * abs(math.sin(self._phase + index * 0.5))
+            else:
+                wave = abs(math.sin(self._phase * 1.4 + index * 0.56))
+                amplitude = (0.18 + wave * (0.35 + self._level * 0.9))
+            half = max(1.5, self._height * 0.42 * amplitude)
+            x = self.coords(item)[0]
+            self.coords(item, x, self._height / 2 - half,
+                        x, self._height / 2 + half)
+        try:
+            self._job = self.after(55, self._tick)
+        except tk.TclError:
+            pass
+
+
+class VoiceStage(tk.Frame):
+    """Dribbble-style listening card with an orb, copy and waveform."""
+
+    def __init__(self, master: tk.Misc, *, on_stop: Callable[[], None],
+                 on_cancel: Callable[[], None], fonts: Fonts):
+        super().__init__(master, bg=T.BG)
+        self._fonts = fonts
+        self._on_stop = on_stop
+        self._on_cancel = on_cancel
+        self._screen = True
+        self.card = tk.Frame(self, bg=T.FIELD, highlightthickness=1,
+                             highlightbackground=T.ACCENT_DARK)
+        self.card.pack(fill="x")
+        top = tk.Frame(self.card, bg=T.FIELD)
+        top.pack(fill="x", padx=14, pady=(12, 0))
+        self.orb = VoiceOrb(top, bg=T.FIELD, size=84)
+        self.orb.pack(side="left", padx=(2, 14))
+        texts = tk.Frame(top, bg=T.FIELD)
+        texts.pack(side="left", fill="x", expand=True)
+        tk.Label(texts, text="VOICE AGENT", bg=T.FIELD, fg=T.ACCENT2,
+                 font=fonts.label_bold).pack(anchor="w")
+        self.title = tk.Label(texts, text="Listening", bg=T.FIELD, fg=T.TEXT,
+                              font=fonts.voice_title)
+        self.title.pack(anchor="w", pady=(2, 0))
+        self.subtitle = tk.Label(
+            texts, text="Speak naturally — your screen is attached.",
+            bg=T.FIELD, fg=T.MUTED, font=fonts.body, justify="left",
+            wraplength=330)
+        self.subtitle.pack(anchor="w", pady=(2, 0))
+        self.waveform = Waveform(self.card, bg=T.FIELD, height=32)
+        self.waveform.pack(fill="x", padx=16, pady=(8, 0))
+        bottom = tk.Frame(self.card, bg=T.FIELD)
+        bottom.pack(fill="x", padx=14, pady=(5, 10))
+        tk.Label(bottom, text="ESC CANCEL   ·   ENTER STOP", bg=T.FIELD,
+                 fg=T.DIM, font=fonts.label_bold).pack(side="left")
+        self.stop_button = PillButton(
+            bottom, "STOP", on_stop, width=64, height=24, bg=T.FIELD,
+            fg=T.ON_ACCENT, fill=T.ACCENT, hover_fill=T.ACCENT_HOVER,
+            font=fonts.label_bold)
+        self.stop_button.pack(side="right")
+
+    def start(self, has_screen: bool = True) -> None:
+        self._screen = has_screen
+        self.set_state("listening")
+        self.orb.start()
+        self.waveform.start()
+
+    def stop(self) -> None:
+        self.orb.stop()
+        self.waveform.stop()
+
+    def set_level(self, level: float) -> None:
+        self.orb.set_level(level)
+        self.waveform.set_level(level)
+
+    def set_state(self, state: str, detail: str = "") -> None:
+        self.orb.set_state(state)
+        self.waveform.set_state(state)
+        if state == "transcribing":
+            self.title.configure(text="Transcribing")
+            self.subtitle.configure(
+                text="Turning your voice into a question…", fg=T.MUTED)
+            self.stop_button.set_enabled(False)
+        elif state == "error":
+            self.title.configure(text="Voice unavailable", fg=T.ERROR)
+            self.subtitle.configure(text=detail or "Try again in a moment.",
+                                    fg=T.MUTED)
+            self.stop_button.set_text("CLOSE")
+            self.stop_button.set_enabled(True)
+        else:
+            self.title.configure(text="Listening", fg=T.TEXT)
+            self.subtitle.configure(
+                text=("Speak naturally — your screen is attached."
+                      if self._screen else
+                      "Speak naturally — no screen context this time."),
+                fg=T.MUTED)
+            self.stop_button.set_text("STOP")
+            self.stop_button.set_enabled(True)
+
+
 class ScrollIndicator(tk.Canvas):
     """A slim, dark scrollbar that matches the answer panel."""
 
@@ -359,6 +621,10 @@ class OverlayCallbacks:
     on_capture: Callable[[], None]
     on_remove_capture: Callable[[], None]
     on_settings: Callable[[], None]
+    on_voice: Callable[[], None]
+    on_voice_stop: Callable[[], None]
+    on_voice_cancel: Callable[[], None]
+    on_speak: Callable[[], None]
 
 
 # ---------------------------------------------------------------------------
@@ -426,9 +692,11 @@ class Overlay(tk.Tk):
         self._thumb_photo: tk.PhotoImage | None = None
         self._drag_offset: tuple[int, int] | None = None
         self._notice_buttons: list[tk.Widget] = []
+        self._voice_active = False
         self._build()
 
         self.bind("<Escape>", self._on_escape)
+        self.bind("<Return>", self._on_voice_return)
         self.bind("<Control-comma>", lambda _e: self.callbacks.on_settings())
         self.protocol("WM_DELETE_WINDOW", self.callbacks.on_close)
 
@@ -453,6 +721,15 @@ class Overlay(tk.Tk):
         self.top_glow.pack(fill="x")
 
         self._build_header()
+
+        # Voice stage (hidden until the microphone is active) -----------------
+        self.voice_panel = tk.Frame(self.inner, bg=T.BG)
+        self.voice_stage = VoiceStage(
+            self.voice_panel,
+            on_stop=self.callbacks.on_voice_stop,
+            on_cancel=self.callbacks.on_voice_cancel,
+            fonts=self.fonts)
+        self.voice_stage.pack(fill="x")
 
         # Input field ------------------------------------------------------
         self.entry_wrap = tk.Frame(
@@ -520,6 +797,9 @@ class Overlay(tk.Tk):
             bg=T.BG, fg=T.ON_ACCENT, fill=T.ACCENT,
             hover_fill=T.ACCENT_HOVER, font=self.fonts.label_bold)
         self.primary.pack(side="right")
+        self.voice_button = MicOrb(
+            self.footer, self.callbacks.on_voice, bg=T.BG, size=28)
+        self.voice_button.pack(side="right", padx=(0, 8))
         self.bottom_space = tk.Frame(self.inner, bg=T.BG, height=9)
         self.bottom_space.pack(fill="x")
 
@@ -611,8 +891,14 @@ class Overlay(tk.Tk):
     def _build_answer_panel(self) -> None:
         header = tk.Frame(self.answer_panel, bg=T.BG)
         header.pack(fill="x", padx=14, pady=(6, 3))
+        self.assistant_orb = tk.Canvas(header, width=16, height=16, bg=T.BG,
+                                       highlightthickness=0, bd=0)
+        self.assistant_orb.pack(side="left", padx=(0, 6))
+        draw_round_rect(self.assistant_orb, 0.5, 0.5, 15.5, 15.5, 7.5,
+                        fill=T.ACCENT_DARK, outline=T.ACCENT)
+        self.assistant_orb.create_oval(6, 6, 10, 10, fill=T.ACCENT, outline="")
         self.answer_title = tk.Label(
-            header, text="RESPONSE", bg=T.BG, fg=T.ACCENT,
+            header, text="CURSOR", bg=T.BG, fg=T.ACCENT,
             font=self.fonts.label_bold)
         self.answer_title.pack(side="left")
         self.answer_meta = tk.Label(
@@ -623,6 +909,8 @@ class Overlay(tk.Tk):
         self.answer_actions.pack(side="right")
         self.copy_link = self._action_link(self.answer_actions, "COPY",
                                            self._copy_answer)
+        self.speak_link = self._action_link(self.answer_actions, "SPEAK",
+                                            self.callbacks.on_speak)
         self.stop_link = self._action_link(self.answer_actions, "STOP",
                                            self.callbacks.on_stop, fg=T.ERROR)
         self.new_link = self._action_link(self.answer_actions, "NEW",
@@ -856,17 +1144,22 @@ class Overlay(tk.Tk):
         self.entry.focus_force()
 
     def show_launcher(self, provider: Provider, capture: Capture | None = None,
-                      mode: str | None = None, query: str = "") -> None:
+                      mode: str | None = None, query: str = "",
+                      voice: bool = False) -> None:
         LOG.debug("show_launcher: enter")
         self._visible = True
         self._busy = False
         self._answer_md = ""
         self._stream_seen = False
+        if not voice and self._voice_active:
+            self.end_voice()
         self.set_mode(mode or self._mode)
         self.set_provider(provider)
         self.set_capture(capture)
         self._reset_answer_panel()
         self.set_query(query)
+        if voice:
+            self.begin_voice()
         self._monitor = winutil.monitor_for_cursor()
         target_width = int(self.BASE_WIDTH * self._scale)
         self._width = min(target_width,
@@ -884,16 +1177,71 @@ class Overlay(tk.Tk):
         self._shown_at = time.monotonic()
         self._focus_acquired = winutil.force_foreground(
             getattr(self, "_hwnd", self.winfo_id()))
-        self.entry.focus_force()
-        self.entry.icursor("end")
+        if voice:
+            self.focus_force()
+        else:
+            self.entry.focus_force()
+            self.entry.icursor("end")
         self._start_focus_watch()
         LOG.debug("show_launcher: %sx%s at %s,%s focus=%s mapped=%s",
                   self._width, height, self._x, self._y,
                   self._focus_acquired, self.winfo_ismapped())
 
+    def begin_voice(self) -> None:
+        """Switch the launcher body to the listening stage."""
+        if self._voice_active:
+            return
+        self._voice_active = True
+        self.set_mode("ask")
+        self.mode_switch.pack_forget()
+        for widget in (self.entry_wrap, self.context_row, self.answer_wrap,
+                       self.footer):
+            widget.pack_forget()
+        self.voice_panel.pack(fill="x", padx=14, pady=(8, 0),
+                              before=self.bottom_space)
+        self.voice_stage.start(bool(self._capture))
+        if self._visible and self.winfo_ismapped():
+            self._resize_to_fit()
+        self.focus_force()
+
+    def end_voice(self) -> None:
+        """Restore the normal composer after voice input."""
+        if not self._voice_active:
+            return
+        self._voice_active = False
+        self.voice_stage.stop()
+        self.voice_panel.pack_forget()
+        self.mode_switch.pack(side="right", padx=(0, 8))
+        self.entry_wrap.pack(fill="x", padx=14, pady=(8, 0),
+                             before=self.bottom_space)
+        if self._mode == "ask":
+            self.context_row.pack(fill="x", padx=14, pady=(6, 0),
+                                  before=self.bottom_space)
+        if self._answer_visible:
+            self.answer_wrap.pack(fill="both", expand=True,
+                                  before=self.bottom_space)
+        self.footer.pack(fill="x", padx=14, pady=(7, 0),
+                         before=self.bottom_space)
+        if self._visible:
+            self._resize_to_fit()
+            self.entry.focus_set()
+
+    def set_voice_state(self, state: str, detail: str = "") -> None:
+        self.voice_stage.set_state(state, detail)
+
+    def set_voice_level(self, level: float) -> None:
+        self.voice_stage.set_level(level)
+
+    def set_voice_context(self, has_screen: bool) -> None:
+        self.voice_stage._screen = bool(has_screen)
+        if self._voice_active:
+            self.voice_stage.set_state("listening")
+
     def hide(self) -> None:
         self._visible = False
         self._focus_acquired = False
+        if self._voice_active:
+            self.end_voice()
         self._stop_thinking()
         if self._focus_job:
             try:
@@ -1094,11 +1442,20 @@ class Overlay(tk.Tk):
         return "break"
 
     def _on_escape(self, _event=None):
+        if self._voice_active:
+            self.callbacks.on_voice_cancel()
+            return "break"
         if self._busy:
             self.callbacks.on_stop()
         else:
             self.callbacks.on_close()
         return "break"
+
+    def _on_voice_return(self, _event=None):
+        if self._voice_active:
+            self.callbacks.on_voice_stop()
+            return "break"
+        return None
 
     # -- drag --------------------------------------------------------------
 
@@ -1144,6 +1501,7 @@ class Overlay(tk.Tk):
             self._answer_visible = True
         self._clear_notice_actions()
         self.copy_link.pack_forget()
+        self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.stop_link.pack(side="right")
 
@@ -1196,6 +1554,7 @@ class Overlay(tk.Tk):
         self.answer_meta.configure(text=truncate(provider.display, 34)
                                    if provider else "")
         self.copy_link.pack_forget()
+        self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.stop_link.pack(side="right")
         self.answer_text.configure(height=4)
@@ -1248,6 +1607,7 @@ class Overlay(tk.Tk):
         self.answer_meta.configure(text=f"{elapsed:.1f}s")
         self.stop_link.pack_forget()
         self.copy_link.pack(side="right")
+        self.speak_link.pack(side="right")
         self.new_link.pack(side="right")
         self.primary.set_enabled(True)
         self.primary.set_text("SEARCH" if self._mode == "web" else "ASK")
@@ -1260,6 +1620,7 @@ class Overlay(tk.Tk):
         self._show_answer_panel()
         self.stop_link.pack_forget()
         self.copy_link.pack_forget()
+        self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
         self._render_text([
@@ -1282,6 +1643,7 @@ class Overlay(tk.Tk):
         self._show_answer_panel()
         self.stop_link.pack_forget()
         self.copy_link.pack_forget()
+        self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
         self._render_text([("muted", "Stopped.")])
@@ -1298,6 +1660,7 @@ class Overlay(tk.Tk):
         self._show_answer_panel()
         self.stop_link.pack_forget()
         self.copy_link.pack_forget()
+        self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
         self._render_text([
@@ -1318,6 +1681,7 @@ class Overlay(tk.Tk):
         self._show_answer_panel()
         self.stop_link.pack_forget()
         self.copy_link.pack_forget()
+        self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
         detail = provider.issue or "Add a model so CursorAsk can answer questions."

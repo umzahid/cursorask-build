@@ -160,6 +160,21 @@ class SettingsWindow(tk.Toplevel):
             "Turn off to keep images local. Vision models answer with text only.",
             "send_screenshots")
 
+        row = self._section("VOICE AGENT", row)
+        voice_hotkey = pretty_hotkey(str(self.cfg.get("voice_hotkey") or ""))
+        row = self._toggle_row(
+            row, "Enable the voice agent",
+            "Microphone button or global voice hotkey"
+            + (f" ({voice_hotkey})" if voice_hotkey else "")
+            + ". Speech-to-text and spoken answers need an OpenAI API key "
+              "(OpenAI provider or OPENAI_API_KEY).",
+            "voice_enabled")
+        row = self._toggle_row(
+            row, "Speak answers aloud",
+            "Read each voice answer after it finishes. You can also press Speak "
+            "on any answer.",
+            "voice_auto_speak")
+
         row = self._section("LAUNCHER", row)
         row = self._hotkey_row(row, active_hotkey, hotkey_error)
 
@@ -388,7 +403,8 @@ class SettingsWindow(tk.Toplevel):
             "base_url": self.base_entry.get().strip(),
             "hotkey": self.hotkey_entry.get().strip().lower(),
         }
-        for key in ("auto_capture", "capture_active_window", "send_screenshots"):
+        for key in ("auto_capture", "capture_active_window", "send_screenshots",
+                    "voice_enabled", "voice_auto_speak"):
             toggle = getattr(self, f"_toggle_{key}", None)
             if toggle is not None:
                 values[key] = bool(toggle.value)

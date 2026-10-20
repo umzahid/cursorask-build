@@ -26,6 +26,10 @@ if (-not (Test-Path (Join-Path $Libs "PyInstaller"))) {
         & python -m pip install --disable-pip-version-check --target $Libs -r (Join-Path $Root "release\requirements-build.txt")
     }
 }
+if (-not (Test-Path (Join-Path $Libs "numpy")) -or -not (Test-Path (Join-Path $Libs "sounddevice"))) {
+    Write-Host "Installing voice audio dependencies..."
+    & python -m pip install --disable-pip-version-check --target $Libs -r (Join-Path $Root "release\requirements-voice.txt")
+}
 
 if ($Clean) {
     Remove-Item (Join-Path $Root "dist\CursorAsk") -Recurse -Force -ErrorAction SilentlyContinue
