@@ -66,7 +66,7 @@ python3 cursor_ask.py
 
 1. Launch CursorAsk. The search box opens right away, with a screenshot attached.
 2. Press **`Ctrl + Alt + Space`** on Windows or **`Control + Shift + Space`** on macOS to reopen or hide it.
-3. Click the **⚙** in the top-right, or press **`Ctrl + ,`**, and connect a model:
+3. Click the **⚙** in the top-right, or press **`Ctrl + ,`** on Windows / **`Control + ,`** on macOS, and connect a model:
    - Choose **OpenAI**, **Google Gemini**, **DeepSeek**, **Ollama** or **Custom endpoint**.
    - Paste your API key. Model and endpoint defaults are filled in for you.
    - Press **Test connection** to check it, then **Save changes**.
