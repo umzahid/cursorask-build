@@ -1,4 +1,4 @@
-#define AppVersion "1.1.0"
+﻿#define AppVersion "1.1.1"
 #define AppName "CursorAsk"
 
 [Setup]
@@ -37,3 +37,4 @@ Name: "{userstartup}\CursorAsk"; Filename: "{app}\CursorAsk.exe"; Parameters: "-
 
 [Run]
 Filename: "{app}\CursorAsk.exe"; Description: "Start CursorAsk"; Flags: nowait postinstall skipifsilent
+

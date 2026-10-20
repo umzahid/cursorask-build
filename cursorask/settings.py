@@ -407,6 +407,12 @@ class SettingsWindow(tk.Toplevel):
             self._set_status(str(exc), "error")
             self.hotkey_entry.focus_set()
             return
+        if sys.platform == "darwin" and values["hotkey"] == "ctrl+alt+space":
+            self._set_status(
+                "macOS uses Control+Option+Space to switch input sources. "
+                "Choose Control+Shift+Space or another shortcut.", "error")
+            self.hotkey_entry.focus_set()
+            return
         if self._testing:
             return
         ok, message = self._on_save(values)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
@@ -65,10 +66,24 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(data["port"], DEFAULTS["port"])
         self.assertIn("{query}", data["web_engine"])
         self.assertFalse(data["auto_capture"])
-        self.assertEqual(data["region_hotkey"], "ctrl+alt+r")
+        self.assertEqual(data["region_hotkey"], DEFAULTS["region_hotkey"])
         self.assertEqual(
             normalize({"region_hotkey": " Ctrl+Shift+R "})["region_hotkey"],
             "ctrl+shift+r")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS default migration")
+    def test_macos_migrates_conflicting_old_defaults(self) -> None:
+        fresh = Config({}, Path("fresh.json"))
+        self.assertEqual(fresh.get("hotkey"), "ctrl+shift+space")
+        self.assertEqual(fresh.get("region_hotkey"), "ctrl+shift+r")
+
+        old = Config({"hotkey": "ctrl+alt+space",
+                      "region_hotkey": "ctrl+alt+r"}, Path("old.json"))
+        self.assertEqual(old.get("hotkey"), "ctrl+shift+space")
+        self.assertEqual(old.get("region_hotkey"), "ctrl+shift+r")
+
+        custom = Config({"hotkey": "ctrl+alt+k"}, Path("custom.json"))
+        self.assertEqual(custom.get("hotkey"), "ctrl+alt+k")
 
     def test_save_and_load_roundtrip(self) -> None:
         with local_tempdir() as tmp:

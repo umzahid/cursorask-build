@@ -16,7 +16,8 @@ from typing import Any
 
 from . import winutil
 from .capture import Bitmap, Capture, CaptureError, grab_monitor, grab_window
-from .config import Config, data_dir, history_path
+from .config import (Config, DEFAULT_HOTKEY, DEFAULT_REGION_HOTKEY, data_dir,
+                     history_path)
 from .hotkey import HotkeyManager, HotkeyPoller, pretty_hotkey
 from .providers import (ChatCancelled, ChatRequest, Provider, ProviderError,
                         build_system_prompt, resolve_provider, stream_answer,
@@ -165,7 +166,8 @@ class SingleInstance:
 # ---------------------------------------------------------------------------
 
 class CursorAskApp:
-    FALLBACK_HOTKEYS = ("ctrl+shift+space", "ctrl+alt+a")
+    FALLBACK_HOTKEYS = (("ctrl+shift+a",) if winutil.IS_MAC
+                        else ("ctrl+shift+space", "ctrl+alt+a"))
 
     def __init__(self, config_path: str | Path | None = None,
                  no_toast: bool = False, handoff: str = "show"):
@@ -285,7 +287,7 @@ class CursorAskApp:
     # -- hotkeys -----------------------------------------------------------
 
     def _register_startup_hotkeys(self) -> None:
-        configured = str(self.config.get("hotkey") or "ctrl+alt+space")
+        configured = str(self.config.get("hotkey") or DEFAULT_HOTKEY)
         specs = [configured, *self.FALLBACK_HOTKEYS]
         self._main_specs = specs
         manager = self._start_manager(specs)
@@ -294,7 +296,8 @@ class CursorAskApp:
         self._hotkey_error = manager.error
         self.overlay._hotkey_text = pretty_hotkey(self._active_hotkey)
 
-        region_spec = str(self.config.get("region_hotkey") or "ctrl+alt+r")
+        region_spec = str(self.config.get("region_hotkey")
+                          or DEFAULT_REGION_HOTKEY)
         region_specs: list[str] = []
         if region_spec in specs:
             self._region_hotkey_error = (
@@ -817,7 +820,7 @@ class CursorAskApp:
                            or "Could not register that shortcut.")
                 new_manager.stop()
                 self._hotkey_manager = self._start_manager(
-                    [str(old_data.get("hotkey") or "ctrl+alt+space"),
+                    [str(old_data.get("hotkey") or DEFAULT_HOTKEY),
                      *self.FALLBACK_HOTKEYS])
                 self._active_hotkey = self._hotkey_manager.registered
                 self._hotkey_error = self._hotkey_manager.error
@@ -836,7 +839,7 @@ class CursorAskApp:
                 if self._hotkey_manager is not None:
                     self._hotkey_manager.stop()
                 self._hotkey_manager = self._start_manager(
-                    [str(old_data.get("hotkey") or "ctrl+alt+space"),
+                    [str(old_data.get("hotkey") or DEFAULT_HOTKEY),
                      *self.FALLBACK_HOTKEYS])
                 self._active_hotkey = self._hotkey_manager.registered
                 self._hotkey_error = self._hotkey_manager.error

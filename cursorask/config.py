@@ -14,10 +14,16 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "CursorAsk"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IS_FROZEN = bool(getattr(sys, "frozen", False))
+
+# macOS reserves Control+Option+Space for input-source switching (and
+# Control+Option is the VoiceOver modifier). Use a separate, non-conflicting
+# default on macOS while keeping the Windows behavior unchanged.
+DEFAULT_HOTKEY = "ctrl+shift+space" if sys.platform == "darwin" else "ctrl+alt+space"
+DEFAULT_REGION_HOTKEY = "ctrl+shift+r" if sys.platform == "darwin" else "ctrl+alt+r"
 
 PROVIDERS = ("auto", "openai", "deepseek", "gemini", "ollama", "custom")
 
@@ -47,8 +53,8 @@ DEFAULT_BASE_URLS: dict[str, str] = {
 
 DEFAULTS: dict[str, Any] = {
     # trigger
-    "hotkey": "ctrl+alt+space",
-    "region_hotkey": "ctrl+alt+r",
+    "hotkey": DEFAULT_HOTKEY,
+    "region_hotkey": DEFAULT_REGION_HOTKEY,
     # model
     "provider": "auto",
     "model": "",
@@ -202,7 +208,19 @@ class Config:
     """A loaded config file plus its on-disk location."""
 
     def __init__(self, data: dict[str, Any], path: Path):
-        self.data = normalize(data)
+        prepared = dict(data or {})
+        if sys.platform == "darwin":
+            # Configs created before 1.1.1 contain the old mac defaults, which
+            # collide with the system input-source shortcut. Migrate only those
+            # exact defaults; a deliberately chosen custom shortcut is kept.
+            old_hotkey = str(prepared.get("hotkey") or "").strip().lower()
+            if old_hotkey in {"", "ctrl+alt+space"}:
+                prepared["hotkey"] = DEFAULT_HOTKEY
+            old_region = str(
+                prepared.get("region_hotkey") or "").strip().lower()
+            if old_region in {"", "ctrl+alt+r"}:
+                prepared["region_hotkey"] = DEFAULT_REGION_HOTKEY
+        self.data = normalize(prepared)
         self.path = path
 
     @classmethod

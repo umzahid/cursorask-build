@@ -135,8 +135,13 @@ _KEY_LABELS = {
     "printscreen": "PrintScreen",
 }
 
-_MOD_LABELS = [(MOD_WIN, "Win"), (MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"),
-               (MOD_SHIFT, "Shift")]
+_MOD_LABELS = (
+    [(MOD_WIN, "Command"), (MOD_CONTROL, "Control"), (MOD_ALT, "Option"),
+     (MOD_SHIFT, "Shift")]
+    if IS_MAC else
+    [(MOD_WIN, "Win"), (MOD_CONTROL, "Ctrl"), (MOD_ALT, "Alt"),
+     (MOD_SHIFT, "Shift")]
+)
 
 
 def parse_hotkey(spec: str) -> tuple[int, int]:

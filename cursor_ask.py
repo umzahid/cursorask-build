@@ -50,7 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     from cursorask import __version__, winutil
-    from cursorask.config import Config, ConfigError, default_config_path
+    from cursorask.config import (Config, ConfigError, DEFAULT_HOTKEY,
+                                  DEFAULT_REGION_HOTKEY, default_config_path)
     winutil.enable_dpi_awareness()
 
     if args.version:
@@ -76,12 +77,12 @@ def main(argv: list[str] | None = None) -> int:
         try:
             cfg = Config.load(args.config)
             base_port = int(cfg.get("port"))
-            configured = str(cfg.get("hotkey") or "ctrl+alt+space")
-            region = str(cfg.get("region_hotkey") or "ctrl+alt+r")
+            configured = str(cfg.get("hotkey") or DEFAULT_HOTKEY)
+            region = str(cfg.get("region_hotkey") or DEFAULT_REGION_HOTKEY)
         except (ConfigError, ValueError, OSError):
             base_port = 53911
-            configured = "ctrl+alt+space"
-            region = "ctrl+alt+r"
+            configured = DEFAULT_HOTKEY
+            region = DEFAULT_REGION_HOTKEY
         port = find_instance(base_port)
         if port:
             print(f"CursorAsk is running (local handoff port {port}).")

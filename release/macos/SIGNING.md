@@ -99,7 +99,7 @@ The certificate and keychain are deleted after the job.
 ```bash
 codesign --verify --deep --strict --verbose=2 CursorAsk.app
 spctl --assess --type execute --verbose=4 CursorAsk.app
-xcrun stapler validate CursorAsk-1.1.0-macos-<arch>.dmg
+xcrun stapler validate CursorAsk-1.1.1-macos-<arch>.dmg
 ```
 
 `spctl` should report `accepted` and the app should open normally on a clean

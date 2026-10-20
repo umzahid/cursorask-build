@@ -10,7 +10,7 @@ Built with Tkinter and the Python standard library on Windows (GDI capture, `Reg
 
 - **Compact HUD UI** — a 625 × 175 px neon panel at 125 % scaling (500 logical px wide), with a cyan/violet accent, status LED, micro-typography and a small answer panel. It grows only when an answer arrives.
 - **Cursor-first launcher** — a Spotlight-style box appears where your pointer is, on the monitor you are using.
-- **One global hotkey** — `Ctrl + Alt + Space` by default; press it again to hide the box.
+- **One global hotkey** — `Ctrl + Alt + Space` on Windows, `Control + Shift + Space` on macOS (avoids the macOS input-source shortcut); press it again to hide the box.
 - **Automatic screen context** — the screen (or the active window on Windows) is captured *before* the box appears, so it can never photograph itself. Attach, remove, recapture, or press `Ctrl + Alt + R` to drag-select just the region you want.
 - **Region-first workflow** — the global region hotkey opens the crop directly in CursorAsk, ready for a question.
 - **Vision models** — OpenAI, Google Gemini, Ollama or any OpenAI-compatible endpoint, with streamed Markdown answers. Text-only models (DeepSeek chat) are detected and clearly flagged.
@@ -30,9 +30,9 @@ Built with Tkinter and the Python standard library on Windows (GDI capture, `Reg
 
 ### Windows
 
-Use **`CursorAsk-1.1.0-windows-x64-install.exe`** ([download](dist/CursorAsk-1.1.0-windows-x64-install.exe)). It installs for the current user, creates Desktop and Start-menu shortcuts, and can optionally start CursorAsk with Windows. No admin rights are required.
+Use **`CursorAsk-1.1.1-windows-x64-install.exe`** ([download](dist/CursorAsk-1.1.1-windows-x64-install.exe)). It installs for the current user, creates Desktop and Start-menu shortcuts, and can optionally start CursorAsk with Windows. No admin rights are required.
 
-If you prefer a portable app, extract **`CursorAsk-1.1.0-windows-x64.zip`** ([download](dist/CursorAsk-1.1.0-windows-x64.zip)) and run `app\CursorAsk.exe`; the included `Install CursorAsk.bat` creates shortcuts and an uninstaller.
+If you prefer a portable app, extract **`CursorAsk-1.1.1-windows-x64.zip`** ([download](dist/CursorAsk-1.1.1-windows-x64.zip)) and run `app\CursorAsk.exe`; the included `Install CursorAsk.bat` creates shortcuts and an uninstaller.
 
 > Unsigned builds can trigger SmartScreen once. Choose **More info → Run anyway**. Corporate Application Control policies may block installer binaries; use the portable zip in that case.
 
@@ -65,7 +65,7 @@ python3 cursor_ask.py
 ## Quick start
 
 1. Launch CursorAsk. The search box opens right away, with a screenshot attached.
-2. Press **`Ctrl + Alt + Space`** from anywhere to reopen or hide it.
+2. Press **`Ctrl + Alt + Space`** on Windows or **`Control + Shift + Space`** on macOS to reopen or hide it.
 3. Click the **⚙** in the top-right, or press **`Ctrl + ,`**, and connect a model:
    - Choose **OpenAI**, **Google Gemini**, **DeepSeek**, **Ollama** or **Custom endpoint**.
    - Paste your API key. Model and endpoint defaults are filled in for you.
@@ -96,23 +96,23 @@ If nothing is running it says `CursorAsk is not running` and exits. This is the 
 
 ## Using it
 
-| Action | Shortcut |
-| --- | --- |
-| Open / hide CursorAsk (global) | `Ctrl + Alt + Space` |
-| Select a region and ask (global) | `Ctrl + Alt + R` |
-| Recovery shortcuts | `Ctrl + Shift + Space`, `Ctrl + Alt + A` |
-| Ask the model | `Enter` |
-| Switch Ask / Web | `Tab` |
-| Settings | `Ctrl + ,` |
-| Close, or cancel a running answer | `Esc` |
-| Clear the input | `Ctrl + L` |
-| Previous questions | `↑` / `↓` |
-| New conversation | `New` in the answer header |
-| Stop a running answer | `Stop` in the answer header |
-| Quit the app | Settings → **Quit CursorAsk** twice |
+| Action | Windows | macOS |
+| --- | --- | --- |
+| Open / hide CursorAsk (global) | `Ctrl + Alt + Space` | `Control + Shift + Space` |
+| Select a region and ask (global) | `Ctrl + Alt + R` | `Control + Shift + R` |
+| Recovery shortcut | `Ctrl + Shift + Space` or `Ctrl + Alt + A` | `Control + Shift + A` |
+| Ask the model | `Enter` | `Enter` |
+| Switch Ask / Web | `Tab` | `Tab` |
+| Settings | `Ctrl + ,` | `Control + ,` |
+| Close, or cancel a running answer | `Esc` | `Esc` |
+| Clear the input | `Ctrl + L` | `Control + L` |
+| Previous questions | `↑` / `↓` | `↑` / `↓` |
+| New conversation | `New` in the answer header | `New` in the answer header |
+| Stop a running answer | `Stop` in the answer header | `Stop` in the answer header |
+| Quit the app | Settings → **Quit CursorAsk** twice | Settings → **Quit CursorAsk** twice |
 
 - **Screenshot context** is on by default. The chip under the input shows the thumbnail and dimensions. Click **Region** to freeze the screen and drag a rectangle (Enter = whole screen, Esc = cancel), **Remove** to send text only, or **Capture screen** when context is missing.
-- **Region-first shortcut:** press **`Ctrl + Alt + R`** anywhere. The screen freezes, drag a box, and CursorAsk opens with only that crop attached and the cursor in the input. This skips the full-screen capture entirely. The Region button does the same from inside the box.
+- **Region-first shortcut:** press **`Ctrl + Alt + R`** on Windows or **`Control + Shift + R`** on macOS. The screen freezes, drag a box, and CursorAsk opens with only that crop attached and the cursor in the input. This skips the full-screen capture entirely. The Region button does the same from inside the box.
 - **Active window capture** is available on Windows in Settings (captures the window under the pointer instead of the full monitor). macOS currently captures the full monitor.
 - **Web mode** opens DuckDuckGo (configurable), or opens a URL directly when the text looks like a domain. It does not use the screenshot.
 - The box appears near the cursor, flips above it near the screen edge, and grows upward/downward to keep the answer visible. Drag the header to move it.
@@ -157,8 +157,8 @@ Restart CursorAsk afterwards. Settings shows when a key is being read from the e
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `hotkey` | `ctrl+alt+space` | Global shortcut; `ctrl`, `alt`, `shift`, `win`, letters, digits, F1–F24, Space, Enter, arrows, punctuation names. |
-| `region_hotkey` | `ctrl+alt+r` | Global shortcut that opens straight into drag-to-select region capture. |
+| `hotkey` | Windows: `ctrl+alt+space`; macOS: `ctrl+shift+space` | Global shortcut; `ctrl`, `alt`, `shift`, `win`, letters, digits, F1–F24, Space, Enter, arrows, punctuation names. Empty uses the platform default. |
+| `region_hotkey` | Windows: `ctrl+alt+r`; macOS: `ctrl+shift+r` | Global shortcut that opens straight into drag-to-select region capture. Empty uses the platform default. |
 | `provider` | `auto` | `auto`, `openai`, `deepseek`, `gemini`, `ollama`, `custom`. |
 | `model` | `""` | Empty = provider default. |
 | `api_key` | `""` | Stored locally; prefer env vars. |
@@ -217,8 +217,8 @@ powershell -ExecutionPolicy Bypass -File .\release\build_windows.ps1
 
 Outputs:
 
-- `dist\CursorAsk-1.1.0-windows-x64.zip` — portable app plus `Install CursorAsk.bat` and uninstaller.
-- `dist\CursorAsk-1.1.0-windows-x64-install.exe` — one-click, per-user installer built from the staged package.
+- `dist\CursorAsk-1.1.1-windows-x64.zip` — portable app plus `Install CursorAsk.bat` and uninstaller.
+- `dist\CursorAsk-1.1.1-windows-x64-install.exe` — one-click, per-user installer built from the staged package.
 
 The build installs PyInstaller into `build\pylibs` and bundles the icon, assets and version information. The installer copies to `%LOCALAPPDATA%\Programs\CursorAsk`, creates shortcuts, and never needs admin rights. An optional Inno Setup recipe is in `release\windows\CursorAsk.iss` for teams that prefer a conventional compiler.
 
@@ -230,7 +230,7 @@ Run this **on a Mac** (PyInstaller cannot cross-compile a `.app`):
 bash release/build_macos.sh
 ```
 
-Outputs `dist/CursorAsk.app`, `dist/CursorAsk-1.1.0-macos-<arch>.zip` and `.dmg`. The script creates the `.icns`, installs the pinned dependencies, runs the tests, and builds the bundle.
+Outputs `dist/CursorAsk.app`, `dist/CursorAsk-1.1.1-macos-<arch>.zip` and `.dmg`. The script creates the `.icns`, installs the pinned dependencies, runs the tests, and builds the bundle.
 
 For a Gatekeeper-clean download, set a Developer ID identity and Apple notarization credentials:
 
@@ -272,7 +272,7 @@ The screenshot is taken synchronously while the hotkey event is handled (about 5
 ## Development
 
 ```powershell
-python -m unittest discover -s tests -t .   # 35 tests, no network required
+python -m unittest discover -s tests -t .   # 36 tests, no network required
 ```
 
 - `tools/mock_model.py` runs a local OpenAI-compatible vision endpoint on port 54321 and confirms whether a screenshot arrived.
@@ -291,7 +291,7 @@ python -c "from cursorask import winutil; print(winutil.enable_dpi_awareness(), 
 
 **The region shortcut does nothing.** `Ctrl + Alt + R` may be taken; use the **Region** button in the launcher, or set a different `region_hotkey` in `config.json` and restart. The app logs the region hotkey it registered at startup.
 
-**macOS: the hotkey does nothing.** Open **System Settings → Privacy & Security → Accessibility** and enable CursorAsk (and the terminal, when running from source). Some macOS versions also need **Input Monitoring**. Quit and reopen the app after granting access. `Ctrl + Alt + Space` maps to Control, Option and Space on macOS; change `hotkey` in `config.json` if it conflicts.
+**macOS: the hotkey does nothing.** Open **System Settings → Privacy & Security → Accessibility** and enable CursorAsk (and the terminal, when running from source). Some macOS versions also need **Input Monitoring**. Quit and reopen the app after granting access. On macOS the default is **Control + Shift + Space** — Control + Option + Space is reserved by macOS for switching input sources. Existing 1.1.0 configs that still have `ctrl+alt+space` or `ctrl+alt+r` are migrated automatically by 1.1.1.
 
 **macOS: screenshots are black or only show the wallpaper.** Grant **Screen Recording**, then quit and reopen CursorAsk. macOS applies the permission only to newly launched processes. Check the toast or `~/Library/Logs/CursorAsk/cursorask.log`.
 

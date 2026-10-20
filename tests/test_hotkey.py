@@ -23,9 +23,20 @@ class HotkeyTests(unittest.TestCase):
         self.assertEqual(parse_hotkey("f9"), (0, 0x78))
 
     def test_pretty(self) -> None:
-        self.assertEqual(pretty_hotkey("ctrl+alt+space"), "Ctrl + Alt + Space")
-        self.assertEqual(pretty_hotkey("win+shift+f8"), "Win + Shift + F8")
-        self.assertEqual(pretty_hotkey("ctrl+alt+comma"), "Ctrl + Alt + ,")
+        if sys.platform == "darwin":
+            self.assertEqual(pretty_hotkey("ctrl+shift+space"),
+                             "Control + Shift + Space")
+            self.assertEqual(pretty_hotkey("win+shift+f8"),
+                             "Command + Shift + F8")
+            self.assertEqual(pretty_hotkey("ctrl+alt+comma"),
+                             "Control + Option + ,")
+        else:
+            self.assertEqual(pretty_hotkey("ctrl+alt+space"),
+                             "Ctrl + Alt + Space")
+            self.assertEqual(pretty_hotkey("win+shift+f8"),
+                             "Win + Shift + F8")
+            self.assertEqual(pretty_hotkey("ctrl+alt+comma"),
+                             "Ctrl + Alt + ,")
 
     def test_invalid(self) -> None:
         for value in ("", "ctrl+", "a", "ctrl+alt+banana", "ctrl+a+b", "shift"):
