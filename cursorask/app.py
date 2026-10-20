@@ -209,6 +209,7 @@ class CursorAskApp:
         self._voice_requested_speak = False
         self._voice_generation = 0
         self._voice_error_job: str | None = None
+        self._speech_generation = 0
         self._speech_player = voice_io.SpeechPlayer(
             on_error=lambda message: self.queue.put(("speech_error", message)))
         self._poller: HotkeyPoller | None = None
@@ -279,7 +280,7 @@ class CursorAskApp:
         if self._voice_recorder is not None:
             self._voice_recorder.cancel()
             self._voice_recorder = None
-        self._speech_player.stop()
+        self._stop_speech()
         if self._poller is not None:
             self._poller.stop()
             self._poller = None
@@ -607,7 +608,7 @@ class CursorAskApp:
     def hide_launcher(self) -> None:
         LOG.info("hide_launcher")
         self._cancel_voice(quiet=True)
-        self._speech_player.stop()
+        self._stop_speech()
         self._cancel_chat(show_ui=False, restore_turn=False)
         self.overlay.hide()
         self.turns = []
@@ -783,7 +784,7 @@ class CursorAskApp:
             return
 
         self._cancel_chat(show_ui=False, restore_turn=False)
-        self._speech_player.stop()
+        self._stop_speech()
         self._voice_requested_speak = False
         self._voice_generation += 1
         generation = self._voice_generation
@@ -917,6 +918,10 @@ class CursorAskApp:
         if opened:
             self.hide_launcher()
 
+    def _stop_speech(self) -> None:
+        self._speech_generation += 1
+        self._speech_player.stop()
+
     def _speak_last_answer(self) -> None:
         if not self._last_answer.strip():
             Toast(self.overlay, "No answer to read yet",
@@ -938,7 +943,8 @@ class CursorAskApp:
         base = str(self.config.get("voice_base_url"))
         model = str(self.config.get("voice_tts_model"))
         voice_name = str(self.config.get("voice_name") or "nova")
-        self._speech_player.stop()
+        self._stop_speech()
+        generation = self._speech_generation
 
         def worker() -> None:
             try:
@@ -950,7 +956,8 @@ class CursorAskApp:
                 LOG.exception("Speech synthesis failed")
                 self.queue.put(("speech_error", f"Text-to-speech failed. ({exc})"))
             else:
-                self._speech_player.speak(wav)
+                if generation == self._speech_generation:
+                    self._speech_player.speak(wav)
 
         threading.Thread(target=worker, name="CursorAskSpeak",
                          daemon=True).start()
@@ -960,7 +967,7 @@ class CursorAskApp:
     def _on_submit(self, text: str, mode: str) -> None:
         if not self._voice_submit_depth:
             self._voice_requested_speak = False
-            self._speech_player.stop()
+            self._stop_speech()
         if mode == "web":
             if not text.strip():
                 self.overlay.flash_entry_hint("Type a search or a URL first")
@@ -1064,7 +1071,7 @@ class CursorAskApp:
                  " with screenshot" if use_image else "")
 
     def _stop_clicked(self) -> None:
-        self._speech_player.stop()
+        self._stop_speech()
         self._cancel_chat(show_ui=True, restore_turn=True)
 
     def _cancel_chat(self, show_ui: bool, restore_turn: bool) -> None:
@@ -1090,7 +1097,7 @@ class CursorAskApp:
 
     def _new_conversation(self) -> None:
         self._cancel_chat(show_ui=False, restore_turn=True)
-        self._speech_player.stop()
+        self._stop_speech()
         self._voice_requested_speak = False
         self.turns = []
         self._pending = None
