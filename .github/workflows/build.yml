@@ -41,11 +41,48 @@ jobs:
           - runner: macos-14
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    env:
+      APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Import Developer ID certificate
+        if: env.APPLE_CERTIFICATE_BASE64 != ''
+        run: |
+          set -euo pipefail
+          CERT_PATH="$RUNNER_TEMP/cursorask-cert.p12"
+          KEYCHAIN="$RUNNER_TEMP/cursorask-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          echo "$APPLE_CERTIFICATE_BASE64" | python3 -c 'import base64,sys; sys.stdout.buffer.write(base64.b64decode(sys.stdin.read()))' > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT_PATH" -k "$KEYCHAIN" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          EXISTING_KEYCHAINS="$(security list-keychains -d user | tr -d '"' | tr '\n' ' ')"
+          security list-keychains -d user -s "$KEYCHAIN" $EXISTING_KEYCHAINS
+          security default-keychain -s "$KEYCHAIN"
+      - name: Check notarization credentials
+        if: env.APPLE_SIGNING_IDENTITY != ''
+        run: |
+          set -euo pipefail
+          missing=""
+          [[ -n "$APPLE_CERTIFICATE_BASE64" ]] || missing="$missing APPLE_CERTIFICATE_BASE64"
+          [[ -n "$APPLE_CERTIFICATE_PASSWORD" ]] || missing="$missing APPLE_CERTIFICATE_PASSWORD"
+          [[ -n "$APPLE_ID" ]] || missing="$missing APPLE_ID"
+          [[ -n "$APPLE_TEAM_ID" ]] || missing="$missing APPLE_TEAM_ID"
+          [[ -n "$APPLE_APP_PASSWORD" ]] || missing="$missing APPLE_APP_PASSWORD"
+          if [[ -n "$missing" ]]; then
+            echo "Missing signing/notarization secrets:$missing" >&2
+            exit 1
+          fi
       - name: Install runtime dependencies for tests
         run: python -m pip install -r release/requirements-macos.txt
       - name: Unit tests
@@ -60,6 +97,11 @@ jobs:
           path: |
             dist/CursorAsk-*-macos-*.dmg
             dist/CursorAsk-*-macos-*.zip
+      - name: Clean up signing keychain
+        if: always() && env.APPLE_CERTIFICATE_BASE64 != ''
+        run: |
+          security delete-keychain "$RUNNER_TEMP/cursorask-signing.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cursorask-cert.p12"
 
 
 

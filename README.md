@@ -230,7 +230,18 @@ Run this **on a Mac** (PyInstaller cannot cross-compile a `.app`):
 bash release/build_macos.sh
 ```
 
-Outputs `dist/CursorAsk.app`, `dist/CursorAsk-1.1.0-macos-<arch>.zip` and `.dmg`. The script creates the `.icns`, installs the pinned dependencies, runs the tests, and builds the bundle. Set `APPLE_SIGNING_IDENTITY` to sign with a Developer ID certificate; without it the app is unsigned. Notarization is not automated.
+Outputs `dist/CursorAsk.app`, `dist/CursorAsk-1.1.0-macos-<arch>.zip` and `.dmg`. The script creates the `.icns`, installs the pinned dependencies, runs the tests, and builds the bundle.
+
+For a Gatekeeper-clean download, set a Developer ID identity and Apple notarization credentials:
+
+```bash
+APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" \
+APPLE_ID="you@example.com" APPLE_TEAM_ID="TEAMID" \
+APPLE_APP_PASSWORD="app-specific-password" \
+bash release/build_macos.sh
+```
+
+See [`release/macos/SIGNING.md`](release/macos/SIGNING.md) for the six CI secrets and the certificate export steps. The workflow imports the certificate, signs with hardened runtime, notarizes and staples both the app and the DMG. Without these credentials it still builds unsigned installers, which macOS Gatekeeper blocks on downloaded copies.
 
 The same jobs are defined in [`.github/workflows/build.yml`](.github/workflows/build.yml): Windows and macOS 13/14 runners produce the zip, setup exe, app, zip and dmg as workflow artifacts. macOS builds are per-architecture (`x64` and `arm64`); download the one that matches your Mac.
 
@@ -300,7 +311,7 @@ python -c "from cursorask import winutil; print(winutil.enable_dpi_awareness(), 
 
 ## Notes & limitations
 
-- **Windows** uses GDI capture and `RegisterHotKey` (plus the raw-key polling fallback). **macOS** uses the system `screencapture` tool and a pynput Accessibility event tap; the macOS build is unsigned unless you provide a signing identity.
+- **Windows** uses GDI capture and `RegisterHotKey` (plus the raw-key polling fallback). **macOS** uses the system `screencapture` tool and a pynput Accessibility event tap; the macOS build is unsigned unless you add the Developer ID/notarization secrets described in [`release/macos/SIGNING.md`](release/macos/SIGNING.md).
 - **macOS**: active-window capture is not implemented yet (the app falls back to the full monitor), the window uses a native macOS title bar rather than the borderless Windows chrome, and multi-monitor/Retina capture is normalized to logical points (slightly softer than a native 2× screenshot).
 - **Multi-monitor on Windows**: the monitor under the pointer is captured and used for the launcher and region selector.
 - There is no tray/menu-bar icon. Quit from Settings, or run `stop.bat` / `python cursor_ask.py --quit` on Windows.
