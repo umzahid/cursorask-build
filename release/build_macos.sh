@@ -101,13 +101,29 @@ if [[ "$NOTARIZE" -eq 1 ]]; then
   spctl --assess --type execute --verbose=4 "$APP" || true
 fi
 
-rm -rf "$ROOT/build/dmg"
-mkdir -p "$ROOT/build/dmg"
-ditto "$APP" "$ROOT/build/dmg/CursorAsk.app"
-ln -s /Applications "$ROOT/build/dmg/Applications"
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/cursorask-dmg.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+ditto "$APP" "$STAGE/CursorAsk.app"
+ln -s /Applications "$STAGE/Applications"
 rm -f "${OUT}.dmg"
-hdiutil create -volname "CursorAsk" -srcfolder "$ROOT/build/dmg" \
-  -ov -format UDZO "${OUT}.dmg" >/dev/null
+hdiutil detach "/Volumes/CursorAsk" -force >/dev/null 2>&1 || true
+hdiutil detach "/Volumes/CursorAsk ${VERSION}" -force >/dev/null 2>&1 || true
+CREATED=0
+for attempt in 1 2 3; do
+  if hdiutil create -volname "CursorAsk ${VERSION}" -srcfolder "$STAGE" \
+       -ov -format UDZO "${OUT}.dmg" >/dev/null; then
+    CREATED=1
+    break
+  fi
+  echo "hdiutil attempt ${attempt} failed; retrying..." >&2
+  hdiutil detach "/Volumes/CursorAsk ${VERSION}" -force >/dev/null 2>&1 || true
+  rm -f "${OUT}.dmg"
+  sleep 3
+done
+if [[ "$CREATED" -ne 1 ]]; then
+  echo "hdiutil could not create ${OUT}.dmg" >&2
+  exit 1
+fi
 
 if [[ "$SIGNED" -eq 1 ]]; then
   echo "Signing disk image..."
