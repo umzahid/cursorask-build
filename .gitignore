@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# CursorAsk runtime data and user secrets
+config.json
+data/
+*.log
+.env
+
+# Build outputs
+build/
+dist/
+artifacts/
+tests/_tmp/
+assets/*.icns
+release/windows/package/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,2 @@
+# Build dependencies (Windows/Linux hosts and the macOS build)
+pyinstaller>=6.10,<7

@@ -1,0 +1,65 @@
+﻿name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t .
+      - name: Build portable app + installer
+        shell: pwsh
+        run: ./release/build_windows.ps1
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cursorask-windows
+          if-no-files-found: warn
+          path: |
+            dist/CursorAsk-*-windows-x64.zip
+            dist/CursorAsk-*-windows-x64-install.exe
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-13
+            arch: x64
+          - runner: macos-14
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime dependencies for tests
+        run: python -m pip install -r release/requirements-macos.txt
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t .
+      - name: Build .app and .dmg
+        run: bash release/build_macos.sh
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: cursorask-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/CursorAsk-*-macos-*.dmg
+            dist/CursorAsk-*-macos-*.zip
+
+
+

@@ -1,0 +1,21 @@
+{
+  "hotkey": "ctrl+alt+space",
+  "region_hotkey": "ctrl+alt+r",
+  "provider": "auto",
+  "model": "",
+  "api_key": "",
+  "base_url": "",
+  "temperature": 0.3,
+  "max_tokens": 1200,
+  "timeout": 120,
+  "system_prompt": "",
+  "auto_capture": true,
+  "capture_active_window": false,
+  "send_screenshots": true,
+  "max_image_dim": 1400,
+  "web_engine": "https://duckduckgo.com/?q={query}",
+  "save_history": false,
+  "startup_toast": true,
+  "hide_on_focus_loss": true,
+  "port": 53911
+}

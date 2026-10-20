@@ -1,0 +1,1557 @@
+"""Tkinter UI for CursorAsk: the launcher overlay and small shared widgets."""
+
+from __future__ import annotations
+
+import base64
+import logging
+import math
+import re
+import sys
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+import webbrowser
+from dataclasses import dataclass
+from typing import Callable
+
+from . import winutil
+from .capture import Capture
+from .config import resource_path
+from .providers import Provider
+
+LOG = logging.getLogger("cursorask.ui")
+ASSETS = resource_path("assets")
+
+IS_MAC = sys.platform == "darwin"
+UI_FAMILY = "Segoe UI" if sys.platform == "win32" else "Helvetica Neue"
+BRAND_FAMILY = "Bahnschrift" if sys.platform == "win32" else "Avenir Next"
+MONO_FAMILY = "Consolas" if sys.platform == "win32" else "Menlo"
+SYMBOL_FAMILY = "Segoe UI Symbol" if sys.platform == "win32" else "Apple Symbols"
+
+
+# ---------------------------------------------------------------------------
+# Palette & fonts
+# ---------------------------------------------------------------------------
+
+class T:
+    BG = "#05080D"
+    BG_SOFT = "#080D14"
+    PANEL = "#090F17"
+    FIELD = "#0B141E"
+    FIELD_HOVER = "#0F1E2B"
+    BORDER = "#162B3A"
+    BORDER_SOFT = "#0F1E2A"
+    TEXT = "#E8F4FF"
+    TEXT_SOFT = "#C0D4E6"
+    MUTED = "#7E94AB"
+    DIM = "#4E657B"
+    FAINT = "#33495D"
+    ACCENT = "#5FE7FF"
+    ACCENT_HOVER = "#A9F6FF"
+    ACCENT_DARK = "#0E4C5A"
+    ACCENT2 = "#9A8CFF"
+    MINT = "#63F5C9"
+    MINT_HOVER = "#A9FFE2"
+    ERROR = "#FF6F91"
+    WARN = "#FFC46B"
+    LINK = "#8FC7FF"
+    ANSWER_BG = "#05090F"
+    CODE = "#BEE6FF"
+    SELECT = "#123B4A"
+    ON_ACCENT = "#021016"
+
+
+class Fonts:
+    """Font instances must be created after Tk's root exists."""
+
+    def __init__(self, root: tk.Misc):
+        self.brand = tkfont.Font(root=root, family=BRAND_FAMILY, size=8,
+                                 weight="bold")
+        self.entry = tkfont.Font(root=root, family=UI_FAMILY, size=13)
+        self.body = tkfont.Font(root=root, family=UI_FAMILY, size=9)
+        self.body_bold = tkfont.Font(root=root, family=UI_FAMILY, size=9,
+                                     weight="bold")
+        self.label = tkfont.Font(root=root, family=UI_FAMILY, size=7)
+        self.label_bold = tkfont.Font(root=root, family=UI_FAMILY, size=7,
+                                      weight="bold")
+        self.answer = tkfont.Font(root=root, family=UI_FAMILY, size=10)
+        self.answer_bold = tkfont.Font(root=root, family=UI_FAMILY, size=10,
+                                       weight="bold")
+        self.answer_italic = tkfont.Font(root=root, family=UI_FAMILY, size=10,
+                                         slant="italic")
+        self.h1 = tkfont.Font(root=root, family=UI_FAMILY, size=12,
+                              weight="bold")
+        self.h2 = tkfont.Font(root=root, family=UI_FAMILY, size=11,
+                              weight="bold")
+        self.code = tkfont.Font(root=root, family=MONO_FAMILY, size=8)
+        self.icon = tkfont.Font(root=root, family=SYMBOL_FAMILY, size=11)
+        self.toast_title = tkfont.Font(root=root, family=UI_FAMILY, size=9,
+                                       weight="bold")
+        self.toast_body = tkfont.Font(root=root, family=UI_FAMILY, size=8)
+        self.micro = self.label
+        self.micro_bold = self.label_bold
+
+
+# ---------------------------------------------------------------------------
+# Small widgets
+# ---------------------------------------------------------------------------
+
+def rounded_points(x1: float, y1: float, x2: float, y2: float,
+                   radius: float) -> list[float]:
+    radius = max(0.0, min(radius, (x2 - x1) / 2, (y2 - y1) / 2))
+    points: list[float] = []
+    for cx, cy, start in (
+        (x2 - radius, y1 + radius, -90),
+        (x2 - radius, y2 - radius, 0),
+        (x1 + radius, y2 - radius, 90),
+        (x1 + radius, y1 + radius, 180),
+    ):
+        for step in range(5):
+            angle = math.radians(start + step * 22.5)
+            points.extend([cx + radius * math.cos(angle),
+                           cy + radius * math.sin(angle)])
+    return points
+
+
+def draw_round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
+                    radius: float, **kwargs) -> int:
+    return canvas.create_polygon(
+        rounded_points(x1, y1, x2, y2, radius), smooth=True, splinesteps=24, **kwargs)
+
+
+def _mix_color(first: str, second: str, ratio: float) -> str:
+    ratio = max(0.0, min(1.0, ratio))
+    a = first.lstrip("#")
+    b = second.lstrip("#")
+    channels = []
+    for index in (0, 2, 4):
+        left = int(a[index:index + 2], 16)
+        right = int(b[index:index + 2], 16)
+        channels.append(round(left + (right - left) * ratio))
+    return "#{:02x}{:02x}{:02x}".format(*channels)
+
+
+class GradientBar(tk.Canvas):
+    """A hairline neon gradient used as the HUD accent."""
+
+    def __init__(self, master: tk.Misc, *, start: str = T.ACCENT,
+                 end: str = T.ACCENT2, height: int = 2, bg: str = T.BG):
+        super().__init__(master, height=height, bg=bg, bd=0,
+                         highlightthickness=0)
+        self._start = start
+        self._end = end
+        self._height = height
+        self.bind("<Configure>", lambda _e: self.redraw())
+
+    def set_colors(self, start: str, end: str) -> None:
+        self._start, self._end = start, end
+        self.redraw()
+
+    def redraw(self) -> None:
+        self.delete("all")
+        width = max(2, self.winfo_width())
+        steps = max(12, min(96, width // 6))
+        for index in range(steps):
+            x1 = int(index * width / steps)
+            x2 = int((index + 1) * width / steps) + 1
+            color = _mix_color(self._start, self._end, index / max(1, steps - 1))
+            self.create_rectangle(x1, 0, x2, self._height, fill=color, outline="")
+
+
+class PillButton(tk.Canvas):
+    """A small canvas button with a rounded background and hover feedback."""
+
+    def __init__(self, master: tk.Misc, text: str, command: Callable[[], None] | None,
+                 *, width: int, height: int, bg: str, fg: str, fill: str = "",
+                 hover_fill: str = "", hover_fg: str = "", border: str = "",
+                 font: tkfont.Font | None = None, radius: int | None = None):
+        super().__init__(master, width=width, height=height, bg=bg,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._command = command
+        self._enabled = True
+        self._base_fill = fill or bg
+        self._hover_fill = hover_fill or self._base_fill
+        self._base_fg = fg
+        self._hover_fg = hover_fg or fg
+        self._border = border
+        self._shape = draw_round_rect(
+            self, 0.5, 0.5, width - 0.5, height - 0.5,
+            radius if radius is not None else height / 2,
+            fill=self._base_fill, outline=border or "", width=1)
+        self._label = self.create_text(
+            width / 2, height / 2 + 1, text=text, fill=fg,
+            font=font or ("Segoe UI", 9))
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<Button-1>", self._on_press)
+        self.bind("<ButtonRelease-1>", self._on_release)
+        self._pressed = False
+
+    def _on_enter(self, _event=None):
+        if not self._enabled:
+            return
+        self.itemconfigure(self._shape, fill=self._hover_fill)
+        self.itemconfigure(self._label, fill=self._hover_fg)
+
+    def _on_leave(self, _event=None):
+        self._pressed = False
+        if not self._enabled:
+            return
+        self.itemconfigure(self._shape, fill=self._base_fill)
+        self.itemconfigure(self._label, fill=self._base_fg)
+
+    def _on_press(self, _event=None):
+        self._pressed = self._enabled
+
+    def _on_release(self, _event=None):
+        if not (self._enabled and self._pressed):
+            return
+        self._pressed = False
+        if self._command:
+            self._command()
+
+    def set_text(self, text: str) -> None:
+        self.itemconfigure(self._label, text=text)
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = enabled
+        self.configure(cursor="hand2" if enabled else "")
+        self.itemconfigure(self._label,
+                           fill=self._base_fg if enabled else T.DIM)
+
+    def set_style(self, *, fill: str | None = None, fg: str | None = None,
+                  hover_fill: str | None = None, border: str | None = None) -> None:
+        if fill is not None:
+            self._base_fill = fill
+            self._hover_fill = hover_fill if hover_fill is not None else fill
+        if fg is not None:
+            self._base_fg = fg
+            self._hover_fg = fg
+        if border is not None:
+            self._border = border
+            self.itemconfigure(self._shape, outline=border)
+        self.itemconfigure(self._shape, fill=self._base_fill)
+        self.itemconfigure(self._label, fill=self._base_fg)
+
+
+class Toggle(tk.Canvas):
+    """A compact on/off switch."""
+
+    def __init__(self, master: tk.Misc, value: bool, on_change: Callable[[bool], None],
+                 *, bg: str, width: int = 40, height: int = 22):
+        super().__init__(master, width=width, height=height, bg=bg,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._value = bool(value)
+        self._on_change = on_change
+        self._toggle_w, self._toggle_h = width, height
+        self._track = draw_round_rect(self, 1, 1, width - 1, height - 1,
+                                      (height - 2) / 2, fill=T.BORDER, outline="")
+        self._knob = self.create_oval(0, 0, 0, 0, fill="#F4F6FA", outline="")
+        self._draw()
+        self.bind("<Button-1>", self._toggle)
+
+    def _draw(self) -> None:
+        size = self._toggle_h - 8
+        y1 = 4
+        if self._value:
+            self.itemconfigure(self._track, fill=T.ACCENT_DARK)
+            x1 = self._toggle_w - size - 4
+        else:
+            self.itemconfigure(self._track, fill=T.BORDER)
+            x1 = 4
+        self.coords(self._knob, x1, y1, x1 + size, y1 + size)
+
+    def _toggle(self, _event=None):
+        self._value = not self._value
+        self._draw()
+        self._on_change(self._value)
+
+    @property
+    def value(self) -> bool:
+        return self._value
+
+    def set(self, value: bool) -> None:
+        self._value = bool(value)
+        self._draw()
+
+
+class ScrollIndicator(tk.Canvas):
+    """A slim, dark scrollbar that matches the answer panel."""
+
+    def __init__(self, master: tk.Misc, text: tk.Text, *, bg: str, width: int = 12):
+        super().__init__(master, width=width, height=1, bg=bg,
+                         highlightthickness=0, bd=0, cursor="arrow")
+        self._text = text
+        self._bar_width = width
+        self._first, self._last = 0.0, 1.0
+        self._thumb = self.create_polygon(
+            rounded_points(4, 0, width - 4, 0, 0), smooth=True,
+            fill="#1E3F4C", outline="", state="hidden")
+        self.bind("<Configure>", lambda _e: self._redraw())
+        self.bind("<Button-1>", self._jump)
+        self.bind("<B1-Motion>", self._jump)
+        self.bind("<MouseWheel>", self._wheel)
+        self.bind("<Enter>", lambda _e: self.itemconfigure(self._thumb, fill="#2D5E70"))
+        self.bind("<Leave>", lambda _e: self.itemconfigure(self._thumb, fill="#1E3F4C"))
+
+    def set(self, first: str, last: str) -> None:
+        try:
+            self._first, self._last = float(first), float(last)
+        except (TypeError, ValueError):
+            return
+        self._redraw()
+
+    def _redraw(self) -> None:
+        height = self.winfo_height()
+        if height <= 1:
+            return
+        if self._last - self._first >= 0.96:
+            self.itemconfigure(self._thumb, state="hidden")
+            return
+        self.itemconfigure(self._thumb, state="normal")
+        top = int(self._first * height) + 2
+        bottom = int(self._last * height) - 2
+        bottom = max(bottom, top + 22)
+        bottom = min(bottom, height - 2)
+        self.coords(self._thumb,
+                    *rounded_points(4, top, self._bar_width - 4, bottom, 2))
+
+    def _jump(self, event) -> None:
+        height = max(1, self.winfo_height())
+        span = max(0.02, self._last - self._first)
+        fraction = max(0.0, min(1.0, event.y / height - span / 2))
+        self._text.yview_moveto(fraction)
+        return "break"
+
+    def _wheel(self, event) -> str:
+        self._text.yview_scroll(int(-event.delta / 120), "units")
+        return "break"
+
+
+def make_keycap(parent: tk.Misc, label: str, *, bg: str) -> tk.Label:
+    return tk.Label(parent, text=label, bg=T.FIELD, fg=T.MUTED,
+                    font=("Segoe UI", 7, "bold"), padx=4, pady=0,
+                    bd=0, highlightthickness=1,
+                    highlightbackground=T.BORDER_SOFT)
+
+
+def make_hint(parent: tk.Misc, text: str, *, bg: str) -> tk.Label:
+    return tk.Label(parent, text=text, bg=bg, fg=T.DIM,
+                    font=("Segoe UI", 7), bd=0)
+
+
+def truncate(text: str, limit: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+# ---------------------------------------------------------------------------
+# Overlay callbacks
+# ---------------------------------------------------------------------------
+
+@dataclass
+class OverlayCallbacks:
+    on_submit: Callable[[str, str], None]
+    on_close: Callable[[], None]
+    on_stop: Callable[[], None]
+    on_new: Callable[[], None]
+    on_region: Callable[[], None]
+    on_capture: Callable[[], None]
+    on_remove_capture: Callable[[], None]
+    on_settings: Callable[[], None]
+
+
+# ---------------------------------------------------------------------------
+# Main launcher window
+# ---------------------------------------------------------------------------
+
+class Overlay(tk.Tk):
+    BASE_WIDTH = 500  # logical px; scaled for the current DPI
+
+    def __init__(self, callbacks: OverlayCallbacks,
+                 hotkey_text: str = "Ctrl + Alt + Space",
+                 hide_on_focus_loss: bool = True):
+        super().__init__()
+        self.callbacks = callbacks
+        self._hotkey_text = hotkey_text
+        self._hide_on_focus_loss = hide_on_focus_loss
+        self.title("CursorAsk")
+        self.withdraw()
+        # macOS keeps a native title bar: Tk's borderless windows can be
+        # unreliable about becoming the key window, and typing must always work.
+        self._borderless = not IS_MAC
+        if self._borderless:
+            self.overrideredirect(True)
+        else:
+            self._configure_mac_appearance()
+        self.attributes("-topmost", True)
+        self.configure(bg=T.BORDER)
+        self._icon_photo: tk.PhotoImage | None = None
+        try:
+            self._icon_photo = tk.PhotoImage(file=str(ASSETS / "cursorask.png"))
+            self.iconphoto(True, self._icon_photo)
+        except (tk.TclError, OSError):
+            self._icon_photo = None
+        try:
+            self.tk.call("tk", "scaling", self.tk.call("tk", "scaling"))
+        except tk.TclError:
+            pass
+
+        self.fonts = Fonts(self)
+        # Tk geometry is in points on macOS and in physical pixels on Windows.
+        if sys.platform == "win32":
+            self._scale = max(1.0, float(self.winfo_fpixels("1i")) / 96.0)
+        else:
+            self._scale = 1.0
+        self._width = int(self.BASE_WIDTH * self._scale)
+        self._visible = False
+        self._busy = False
+        self._mode = "ask"
+        self._capture: Capture | None = None
+        self._provider: Provider | None = None
+        self._answer_md = ""
+        self._stream_seen = False
+        self._last_query = ""
+        self._history: list[str] = []
+        self._history_index = 0
+        self._x = 100
+        self._y = 100
+        self._monitor = winutil.monitor_for_cursor()
+        self._aux_windows: set[int] = set()
+        self._shown_at = 0.0
+        self._focus_job: str | None = None
+        self._focus_acquired = False
+        self._thinking_job: str | None = None
+        self._thinking_step = 0
+        self._thumb_photo: tk.PhotoImage | None = None
+        self._drag_offset: tuple[int, int] | None = None
+        self._notice_buttons: list[tk.Widget] = []
+        self._build()
+
+        self.bind("<Escape>", self._on_escape)
+        self.bind("<Control-comma>", lambda _e: self.callbacks.on_settings())
+        self.protocol("WM_DELETE_WINDOW", self.callbacks.on_close)
+
+    # -- construction ------------------------------------------------------
+
+    def _configure_mac_appearance(self) -> None:
+        try:
+            from AppKit import NSApplication, NSAppearance
+            NSApplication.sharedApplication().setAppearance_(
+                NSAppearance.appearanceNamed_("NSAppearanceNameDarkAqua"))
+        except Exception:
+            LOG.debug("Could not apply the dark macOS appearance", exc_info=True)
+
+    def _build(self) -> None:
+        outer = tk.Frame(self, bg=T.BORDER)
+        outer.pack(fill="both", expand=True, padx=1, pady=1)
+        self.inner = tk.Frame(outer, bg=T.BG)
+        self.inner.pack(fill="both", expand=True)
+        self._outer = outer
+
+        self.top_glow = GradientBar(self.inner, bg=T.BG, height=2)
+        self.top_glow.pack(fill="x")
+
+        self._build_header()
+
+        # Input field ------------------------------------------------------
+        self.entry_wrap = tk.Frame(
+            self.inner, bg=T.FIELD, highlightthickness=1,
+            highlightbackground=T.BORDER_SOFT, highlightcolor=T.ACCENT)
+        self.entry_wrap.pack(fill="x", padx=14, pady=(8, 0))
+        entry_line = max(22, int(self.fonts.entry.metrics("linespace")))
+        entry_height = max(40, entry_line + 14)
+        entry_y = max(4, (entry_height - entry_line) // 2 - 1)
+        self.prompt_mark = tk.Label(
+            self.entry_wrap, text="❯", bg=T.FIELD, fg=T.ACCENT,
+            font=("Segoe UI Symbol", 10), bd=0)
+        self.prompt_mark.place(x=11, rely=0.5, anchor="w")
+        self.entry = tk.Entry(
+            self.entry_wrap, bg=T.FIELD, fg=T.TEXT, insertbackground=T.ACCENT,
+            relief="flat", bd=0, highlightthickness=0,
+            font=self.fonts.entry, selectbackground=T.SELECT,
+            selectforeground="#FFFFFF")
+        self.entry.place(x=32, y=entry_y, relwidth=1.0, width=-44,
+                         height=entry_line + 4)
+        self.placeholder = tk.Label(
+            self.entry_wrap, text="Ask your screen…",
+            bg=T.FIELD, fg=T.FAINT, font=self.fonts.entry, cursor="xterm")
+        self.placeholder.place(x=32, rely=0.5, anchor="w")
+        self.placeholder.bind("<Button-1>", lambda _e: self.entry.focus_set())
+        self.entry.bind("<KeyRelease>", self._sync_placeholder, add="+")
+        self.entry.bind("<FocusIn>", self._entry_focus_in, add="+")
+        self.entry.bind("<FocusOut>", self._entry_focus_out, add="+")
+        self.entry.bind("<Return>", self._submit_event)
+        self.entry.bind("<Tab>", self._toggle_mode_event)
+        self.entry.bind("<ISO_Left_Tab>", self._toggle_mode_event)
+        self.entry.bind("<Up>", self._history_up)
+        self.entry.bind("<Down>", self._history_down)
+        self.entry.bind("<Control-l>", self._clear_entry)
+        self.entry_wrap.configure(height=entry_height)
+        self.entry_wrap.pack_propagate(False)
+
+        # Context (screenshot) row ----------------------------------------
+        self.context_row = tk.Frame(self.inner, bg=T.BG)
+        self.context_row.pack(fill="x", padx=14, pady=(6, 0))
+        self.ctx_left = tk.Frame(self.context_row, bg=T.BG)
+        self.ctx_left.pack(side="left", fill="x", expand=True)
+        self.ctx_actions = tk.Frame(self.context_row, bg=T.BG)
+        self.ctx_actions.pack(side="right")
+
+        # Answer ------------------------------------------------------------
+        self.answer_wrap = tk.Frame(self.inner, bg=T.BG)
+        self.answer_divider = GradientBar(
+            self.answer_wrap, bg=T.BG, height=1,
+            start=T.ACCENT_DARK, end="#2A2250")
+        self.answer_divider.pack(fill="x", pady=(8, 0))
+        self.answer_panel = tk.Frame(self.answer_wrap, bg=T.BG)
+        self.answer_panel.pack(fill="both", expand=True)
+        self._build_answer_panel()
+        self._answer_visible = False
+
+        # Footer -------------------------------------------------------------
+        self.footer = tk.Frame(self.inner, bg=T.BG)
+        self.footer.pack(fill="x", padx=14, pady=(7, 0))
+        self.hints = tk.Frame(self.footer, bg=T.BG)
+        self.hints.pack(side="left")
+        self._build_hints()
+        self.primary = PillButton(
+            self.footer, "ASK", self._submit_clicked, width=74, height=26,
+            bg=T.BG, fg=T.ON_ACCENT, fill=T.ACCENT,
+            hover_fill=T.ACCENT_HOVER, font=self.fonts.label_bold)
+        self.primary.pack(side="right")
+        self.bottom_space = tk.Frame(self.inner, bg=T.BG, height=9)
+        self.bottom_space.pack(fill="x")
+
+        self._set_context(None)
+
+    def _build_header(self) -> None:
+        self.header = tk.Frame(self.inner, bg=T.BG)
+        self.header.pack(fill="x", padx=14, pady=(8, 0))
+        self.header.bind("<ButtonPress-1>", self._start_drag)
+        self.header.bind("<B1-Motion>", self._on_drag)
+
+        brand = tk.Frame(self.header, bg=T.BG)
+        brand.pack(side="left")
+        brand.bind("<ButtonPress-1>", self._start_drag)
+        brand.bind("<B1-Motion>", self._on_drag)
+
+        self.mark = tk.Canvas(brand, width=15, height=15, bg=T.BG,
+                              highlightthickness=0, bd=0)
+        self.mark.pack(side="left", padx=(0, 6))
+        self.mark.create_polygon(
+            7.5, 0.8, 14.2, 7.5, 7.5, 14.2, 0.8, 7.5,
+            fill=T.ACCENT_DARK, outline=T.ACCENT, width=1)
+        self.mark.create_oval(6, 6, 9, 9, fill=T.ACCENT, outline="")
+
+        self.brand_label = tk.Label(
+            brand, text="CURSOR", bg=T.BG, fg=T.TEXT,
+            font=self.fonts.brand)
+        self.brand_label.pack(side="left")
+        self.brand_slash = tk.Label(
+            brand, text="//", bg=T.BG, fg=T.ACCENT2,
+            font=self.fonts.brand)
+        self.brand_slash.pack(side="left")
+        self.brand_suffix = tk.Label(
+            brand, text="ASK", bg=T.BG, fg=T.ACCENT,
+            font=self.fonts.brand)
+        self.brand_suffix.pack(side="left")
+        for widget in (self.brand_label, self.brand_slash, self.brand_suffix,
+                       self.mark):
+            widget.bind("<ButtonPress-1>", self._start_drag)
+            widget.bind("<B1-Motion>", self._on_drag)
+
+        self.status_dot = tk.Canvas(self.header, width=7, height=7, bg=T.BG,
+                                    highlightthickness=0, bd=0)
+        self.status_dot.pack(side="left", padx=(12, 4))
+        self._dot_ring = self.status_dot.create_oval(
+            0, 0, 6, 6, fill=T.ACCENT_DARK, outline="")
+        self._dot_core = self.status_dot.create_oval(
+            2, 2, 5, 5, fill=T.DIM, outline="")
+
+        self.provider_label = tk.Label(
+            self.header, text="NO MODEL", bg=T.BG, fg=T.DIM,
+            font=self.fonts.label, cursor="hand2")
+        self.provider_label.pack(side="left")
+        self.provider_label.bind("<Button-1>", lambda _e: self.callbacks.on_settings())
+
+        self.settings_btn = tk.Label(
+            self.header, text="⚙", bg=T.BG, fg=T.DIM,
+            font=("Segoe UI Symbol", 10), cursor="hand2", padx=4)
+        self.settings_btn.pack(side="right")
+        self.settings_btn.bind("<Button-1>", lambda _e: self.callbacks.on_settings())
+        self.settings_btn.bind("<Enter>", lambda _e: self.settings_btn.configure(fg=T.ACCENT))
+        self.settings_btn.bind("<Leave>", lambda _e: self.settings_btn.configure(fg=T.DIM))
+
+        self.close_btn = tk.Label(
+            self.header, text="×", bg=T.BG, fg=T.DIM,
+            font=("Segoe UI", 11), cursor="hand2", padx=4)
+        self.close_btn.pack(side="right", padx=(0, 2))
+        self.close_btn.bind("<Button-1>", lambda _e: self.callbacks.on_close())
+        self.close_btn.bind("<Enter>", lambda _e: self.close_btn.configure(fg=T.ERROR))
+        self.close_btn.bind("<Leave>", lambda _e: self.close_btn.configure(fg=T.DIM))
+
+        self.mode_switch = tk.Frame(self.header, bg=T.BG)
+        self.mode_switch.pack(side="right", padx=(0, 8))
+        self.ask_tab = PillButton(
+            self.mode_switch, "ASK", lambda: self.set_mode("ask", notify=True),
+            width=38, height=20, bg=T.BG, fg=T.MUTED, fill=T.BG,
+            hover_fill=T.FIELD, font=self.fonts.label_bold)
+        self.ask_tab.pack(side="left")
+        self.web_tab = PillButton(
+            self.mode_switch, "WEB", lambda: self.set_mode("web", notify=True),
+            width=38, height=20, bg=T.BG, fg=T.MUTED, fill=T.BG,
+            hover_fill=T.FIELD, font=self.fonts.label_bold)
+        self.web_tab.pack(side="left", padx=(2, 0))
+
+    def _update_status_dot(self, color: str) -> None:
+        self.status_dot.itemconfigure(self._dot_ring, fill=_mix_color(color, T.BG, 0.55))
+        self.status_dot.itemconfigure(self._dot_core, fill=color)
+
+    def _build_answer_panel(self) -> None:
+        header = tk.Frame(self.answer_panel, bg=T.BG)
+        header.pack(fill="x", padx=14, pady=(6, 3))
+        self.answer_title = tk.Label(
+            header, text="RESPONSE", bg=T.BG, fg=T.ACCENT,
+            font=self.fonts.label_bold)
+        self.answer_title.pack(side="left")
+        self.answer_meta = tk.Label(
+            header, text="", bg=T.BG, fg=T.FAINT, font=self.fonts.label)
+        self.answer_meta.pack(side="left", padx=(8, 0))
+
+        self.answer_actions = tk.Frame(header, bg=T.BG)
+        self.answer_actions.pack(side="right")
+        self.copy_link = self._action_link(self.answer_actions, "COPY",
+                                           self._copy_answer)
+        self.stop_link = self._action_link(self.answer_actions, "STOP",
+                                           self.callbacks.on_stop, fg=T.ERROR)
+        self.new_link = self._action_link(self.answer_actions, "NEW",
+                                          self.callbacks.on_new)
+
+        self.answer_body = tk.Frame(
+            self.answer_panel, bg=T.ANSWER_BG, highlightthickness=1,
+            highlightbackground=T.BORDER_SOFT)
+        self.answer_body.pack(fill="both", expand=True, padx=14, pady=(0, 1))
+        self.answer_text = tk.Text(
+            self.answer_body, bg=T.ANSWER_BG, fg=T.TEXT_SOFT,
+            font=self.fonts.answer, wrap="word", relief="flat", bd=0,
+            highlightthickness=0, padx=12, pady=9, height=6,
+            insertwidth=0, cursor="arrow", selectbackground=T.SELECT,
+            selectforeground="#FFFFFF", spacing1=1, spacing2=1, spacing3=2)
+        self.answer_scroll = ScrollIndicator(
+            self.answer_body, self.answer_text, bg=T.ANSWER_BG)
+        self.answer_scroll.pack(side="right", fill="y")
+        self.answer_text.pack(side="left", fill="both", expand=True)
+        self.answer_text.configure(yscrollcommand=self.answer_scroll.set)
+        self.answer_text.configure(state="disabled")
+        self._setup_answer_tags()
+
+        self.notice_actions = tk.Frame(self.answer_panel, bg=T.BG)
+        self.notice_actions.pack(fill="x", padx=14, pady=(0, 6))
+
+    def _setup_answer_tags(self) -> None:
+        text = self.answer_text
+        text.tag_configure("body", font=self.fonts.answer,
+                           foreground=T.TEXT_SOFT, spacing1=1, spacing3=3)
+        text.tag_configure("muted", font=self.fonts.answer, foreground=T.DIM,
+                           spacing1=1, spacing3=3)
+        text.tag_configure("h1", font=self.fonts.h1, foreground=T.ACCENT,
+                           spacing1=8, spacing3=4)
+        text.tag_configure("h2", font=self.fonts.h2, foreground=T.TEXT,
+                           spacing1=6, spacing3=3)
+        text.tag_configure("bullet", font=self.fonts.answer,
+                           foreground=T.TEXT_SOFT, lmargin1=12, lmargin2=24,
+                           spacing3=2)
+        text.tag_configure("marker", foreground=T.ACCENT)
+        text.tag_configure("codeblock", font=self.fonts.code,
+                           foreground=T.CODE, background="#07111A",
+                           lmargin1=10, lmargin2=10, spacing1=2, spacing3=2)
+        text.tag_configure("inline", font=self.fonts.code, foreground=T.ACCENT,
+                           background=T.FIELD)
+        text.tag_configure("bold", font=self.fonts.answer_bold, foreground=T.TEXT)
+        text.tag_configure("italic", font=self.fonts.answer_italic)
+        text.tag_configure("link", foreground=T.LINK, underline=True,
+                           font=self.fonts.answer)
+        text.tag_configure("error_title", font=self.fonts.answer_bold,
+                           foreground=T.ERROR, spacing3=4)
+        text.tag_configure("notice_title", font=self.fonts.answer_bold,
+                           foreground=T.WARN, spacing3=4)
+        text.tag_configure("warn", font=self.fonts.answer, foreground=T.WARN)
+        text.tag_configure("analyzing", font=self.fonts.label_bold,
+                           foreground=T.ACCENT, spacing1=2)
+        text.tag_configure("stream", font=self.fonts.answer,
+                           foreground=T.TEXT_SOFT, spacing1=1, spacing3=3)
+
+    def _action_link(self, parent: tk.Misc, text: str,
+                     command: Callable[[], None],
+                     fg: str = T.DIM) -> tk.Label:
+        hover = T.ERROR if fg == T.ERROR else T.ACCENT
+        label = tk.Label(parent, text=text, bg=T.BG, fg=fg,
+                         font=self.fonts.label_bold, cursor="hand2",
+                         padx=5, pady=2)
+        label.pack(side="right")
+        label.bind("<Button-1>", lambda _e: command())
+        label.bind("<Enter>", lambda _e: label.configure(fg=hover, bg=T.FIELD))
+        label.bind("<Leave>", lambda _e: label.configure(fg=fg, bg=T.BG))
+        return label
+
+    def _micro_action(self, parent: tk.Misc, text: str,
+                      command: Callable[[], None], *, fg: str = T.MUTED,
+                      hover: str = T.ACCENT) -> tk.Label:
+        label = tk.Label(parent, text=text, bg=T.BG, fg=fg,
+                         font=self.fonts.label_bold, cursor="hand2",
+                         padx=5, pady=1)
+        label.pack(side="right")
+        label.bind("<Button-1>", lambda _e: command())
+        label.bind("<Enter>", lambda _e: label.configure(fg=hover, bg=T.FIELD))
+        label.bind("<Leave>", lambda _e: label.configure(fg=fg, bg=T.BG))
+        return label
+
+    def _build_hints(self) -> None:
+        for child in self.hints.winfo_children():
+            child.destroy()
+        items = [("ENTER", "ask" if self._mode == "ask" else "search"),
+                 ("TAB", "web"),
+                 ("ESC", "close")]
+        for index, (key, hint) in enumerate(items):
+            if index:
+                tk.Label(self.hints, text=" ", bg=T.BG,
+                         font=self.fonts.label).pack(side="left", padx=4)
+            make_keycap(self.hints, key, bg=T.BG).pack(side="left")
+            make_hint(self.hints, hint, bg=T.BG).pack(side="left", padx=(4, 0))
+    # -- mode / provider ---------------------------------------------------
+
+    def set_mode(self, mode: str, notify: bool = False) -> None:
+        self._mode = "web" if mode == "web" else "ask"
+        if self._mode == "web":
+            self.ask_tab.set_style(fill=T.BG, fg=T.DIM)
+            self.web_tab.set_style(fill="#0A302A", fg=T.MINT)
+            self.primary.set_style(fill=T.MINT, fg=T.ON_ACCENT,
+                                   hover_fill=T.MINT_HOVER)
+            self.primary.set_text("SEARCH")
+            self.placeholder.configure(text="Search or open a URL…")
+            self.provider_label.configure(text="WEB SEARCH")
+            self._update_status_dot(T.MINT)
+            self.top_glow.set_colors(T.MINT, T.ACCENT2)
+        else:
+            self.ask_tab.set_style(fill="#0A2C36", fg=T.ACCENT)
+            self.web_tab.set_style(fill=T.BG, fg=T.DIM)
+            self.primary.set_style(fill=T.ACCENT, fg=T.ON_ACCENT,
+                                   hover_fill=T.ACCENT_HOVER)
+            self.primary.set_text("ASK")
+            self.placeholder.configure(text="Ask your screen…")
+            self.top_glow.set_colors(T.ACCENT, T.ACCENT2)
+            self._refresh_provider_label()
+        # Screenshots are irrelevant to a web search, so keep the box compact.
+        if self._mode == "web":
+            self.context_row.pack_forget()
+        elif not self.context_row.winfo_ismapped():
+            anchor = self.answer_wrap if self._answer_visible else self.footer
+            self.context_row.pack(fill="x", padx=14, pady=(6, 0),
+                                  before=anchor)
+        self._build_hints()
+        if self._visible and self.winfo_ismapped():
+            self._resize_to_fit()
+        if notify:
+            self.entry.focus_set()
+
+    def set_provider(self, provider: Provider) -> None:
+        self._provider = provider
+        self._refresh_provider_label()
+        self._set_context(self._capture, rebuild=True)
+
+    def _refresh_provider_label(self) -> None:
+        if self._mode == "web":
+            self.provider_label.configure(text="WEB SEARCH")
+            self._update_status_dot(T.MINT)
+            return
+        provider = self._provider
+        if not provider or not provider.usable:
+            self.provider_label.configure(text="NO MODEL")
+            self._update_status_dot(T.WARN)
+            return
+        self.provider_label.configure(text=truncate(provider.model or provider.name, 28))
+        color = T.ACCENT if provider.supports_images and provider.send_images else T.WARN
+        self._update_status_dot(color)
+
+    # -- capture chip ------------------------------------------------------
+
+    def set_capture(self, capture: Capture | None, rebuild: bool = True) -> None:
+        self._capture = capture
+        if rebuild:
+            self._set_context(capture)
+
+    def _set_context(self, capture: Capture | None, rebuild: bool = True) -> None:
+        if not rebuild:
+            return
+        for child in self.ctx_left.winfo_children():
+            child.destroy()
+        for child in self.ctx_actions.winfo_children():
+            child.destroy()
+        self._thumb_photo = None
+
+        if capture is None:
+            icon = tk.Label(self.ctx_left, text="▣", bg=T.BG, fg=T.FAINT,
+                            font=self.fonts.icon)
+            icon.pack(side="left", padx=(1, 8))
+            tk.Label(self.ctx_left, text="NO CONTEXT", bg=T.BG, fg=T.MUTED,
+                     font=self.fonts.label_bold).pack(side="left")
+            self._micro_action(self.ctx_actions, "REGION",
+                               self.callbacks.on_region, fg=T.MUTED)
+            self._micro_action(self.ctx_actions, "CAPTURE",
+                               self.callbacks.on_capture, fg=T.ACCENT)
+            return
+
+        thumb = capture.bitmap.thumbnail(52, 28)
+        try:
+            photo = tk.PhotoImage(data=base64.b64encode(thumb.png(level=3)))
+            self._thumb_photo = photo
+            holder = tk.Canvas(self.ctx_left, width=56, height=32, bg=T.BG,
+                               highlightthickness=0, bd=0, cursor="hand2")
+            holder.pack(side="left", padx=(0, 9))
+            draw_round_rect(holder, 1, 1, 55, 31, 7, fill=T.FIELD,
+                            outline=T.BORDER)
+            holder.create_image(28, 16, image=photo)
+        except tk.TclError:
+            holder = tk.Frame(self.ctx_left, bg=T.FIELD, width=56, height=32)
+            holder.pack(side="left", padx=(0, 9))
+
+        provider = self._provider
+        if not provider or not provider.usable:
+            status, color = "NO MODEL", T.WARN
+        elif not provider.supports_images:
+            status, color = "TEXT ONLY", T.WARN
+        elif not provider.send_images:
+            status, color = "IMAGES OFF", T.WARN
+        else:
+            status, color = "VISION", T.ACCENT
+
+        source = { "screen": "SCREEN", "region": "REGION",
+                   "window": "WINDOW" }.get(capture.source, capture.source.upper())
+        texts = tk.Frame(self.ctx_left, bg=T.BG)
+        texts.pack(side="left")
+        tk.Label(texts, text=f"{source}  {capture.bitmap.width}×{capture.bitmap.height}",
+                 bg=T.BG, fg=T.TEXT_SOFT, font=self.fonts.label_bold).pack(side="left")
+        tk.Label(texts, text="│", bg=T.BG, fg=T.FAINT,
+                 font=self.fonts.label).pack(side="left", padx=6)
+        tk.Label(texts, text=status, bg=T.BG, fg=color,
+                 font=self.fonts.label_bold).pack(side="left")
+
+        self._micro_action(self.ctx_actions, "REMOVE",
+                           self.callbacks.on_remove_capture, fg=T.DIM,
+                           hover=T.ERROR)
+        self._micro_action(self.ctx_actions, "REGION",
+                           self.callbacks.on_region, fg=T.ACCENT)
+
+    # -- show / hide -------------------------------------------------------
+
+    def set_query(self, text: str) -> None:
+        self.entry.delete(0, "end")
+        if text:
+            self.entry.insert(0, text)
+        self._sync_placeholder()
+
+    def focus_input(self) -> None:
+        self.lift()
+        self.entry.focus_force()
+
+    def show_launcher(self, provider: Provider, capture: Capture | None = None,
+                      mode: str | None = None, query: str = "") -> None:
+        LOG.debug("show_launcher: enter")
+        self._visible = True
+        self._busy = False
+        self._answer_md = ""
+        self._stream_seen = False
+        self.set_mode(mode or self._mode)
+        self.set_provider(provider)
+        self.set_capture(capture)
+        self._reset_answer_panel()
+        self.set_query(query)
+        self._monitor = winutil.monitor_for_cursor()
+        target_width = int(self.BASE_WIDTH * self._scale)
+        self._width = min(target_width,
+                          max(460, self._monitor.work.width - 40))
+        self.update_idletasks()
+        height = self._desired_height()
+        self._x, self._y = self._initial_position(height)
+        self.geometry(winutil.geometry_string(self._width, height,
+                                              self._x, self._y))
+        self.deiconify()
+        self.lift()
+        self.attributes("-topmost", True)
+        self.update_idletasks()
+        self._style_window()
+        self._shown_at = time.monotonic()
+        self._focus_acquired = winutil.force_foreground(
+            getattr(self, "_hwnd", self.winfo_id()))
+        self.entry.focus_force()
+        self.entry.icursor("end")
+        self._start_focus_watch()
+        LOG.debug("show_launcher: %sx%s at %s,%s focus=%s mapped=%s",
+                  self._width, height, self._x, self._y,
+                  self._focus_acquired, self.winfo_ismapped())
+
+    def hide(self) -> None:
+        self._visible = False
+        self._focus_acquired = False
+        self._stop_thinking()
+        if self._focus_job:
+            try:
+                self.after_cancel(self._focus_job)
+            except tk.TclError:
+                pass
+            self._focus_job = None
+        self.withdraw()
+
+    def suspend_for_capture(self) -> None:
+        self._visible = False
+        if self._focus_job:
+            try:
+                self.after_cancel(self._focus_job)
+            except tk.TclError:
+                pass
+            self._focus_job = None
+        self.withdraw()
+        self.update_idletasks()
+        self.update()
+
+    def resume_after_capture(self, capture: Capture | None = None) -> None:
+        self._visible = True
+        if capture is not None:
+            self.set_capture(capture)
+        self._resize_to_fit()
+        self.deiconify()
+        self.lift()
+        self.attributes("-topmost", True)
+        self.update_idletasks()
+        self._style_window()
+        self._focus_acquired = winutil.force_foreground(
+            getattr(self, "_hwnd", self.winfo_id()))
+        self.entry.focus_force()
+        self._shown_at = time.monotonic()
+        self._start_focus_watch()
+
+    def toggle_visible(self) -> bool:
+        if self._visible:
+            return False
+        return True
+
+    @property
+    def is_visible(self) -> bool:
+        if not self._visible:
+            return False
+        try:
+            return bool(self.winfo_ismapped())
+        except tk.TclError:
+            return False
+
+    def _desired_height(self) -> int:
+        self.update_idletasks()
+        return self.inner.winfo_reqheight() + 2
+
+    def _initial_position(self, height: int) -> tuple[int, int]:
+        px, py = winutil.get_cursor_pos()
+        work = self._monitor.work
+        margin = 12
+        x = px - 90
+        x = max(work.left + margin, min(x, work.right - self._width - margin))
+        y = py + 26
+        if y + height > work.bottom - margin:
+            y = py - height - 18
+        y = max(work.top + margin, min(y, work.bottom - height - margin))
+        return int(x), int(y)
+
+    def _apply_geometry(self, height: int) -> None:
+        work = self._monitor.work
+        height = min(height, work.height - 24)
+        y = self._y
+        if y + height > work.bottom - 12:
+            y = work.bottom - 12 - height
+        y = max(work.top + 12, y)
+        self._y = int(y)
+        self.geometry(winutil.geometry_string(self._width, height,
+                                              self._x, self._y))
+
+    def _style_window(self) -> None:
+        try:
+            hwnd = int(self.wm_frame(), 16)
+        except (tk.TclError, ValueError):
+            hwnd = self.winfo_id()
+        winutil.make_tool_window(hwnd)
+        winutil.round_corners(hwnd, True)
+        winutil.set_border_color(hwnd, winutil.colorref("#163848"))
+        self._hwnd = hwnd
+
+    def _our_hwnds(self) -> set[int]:
+        hwnds = set(self._aux_windows)
+        try:
+            hwnds.add(int(self.wm_frame(), 16))
+        except (tk.TclError, ValueError):
+            hwnds.add(self.winfo_id())
+        return hwnds
+
+    def add_aux_window(self, hwnd: int) -> None:
+        self._aux_windows.add(int(hwnd))
+
+    def remove_aux_window(self, hwnd: int) -> None:
+        self._aux_windows.discard(int(hwnd))
+
+    def _start_focus_watch(self) -> None:
+        if self._focus_job:
+            try:
+                self.after_cancel(self._focus_job)
+            except tk.TclError:
+                pass
+        self._focus_job = self.after(500, self._watch_focus)
+
+    def _watch_focus(self) -> None:
+        self._focus_job = None
+        if not self._visible or not self._hide_on_focus_loss:
+            return
+        if self._aux_windows:
+            self._focus_job = self.after(500, self._watch_focus)
+            return
+        if time.monotonic() - self._shown_at < 0.7:
+            self._focus_job = self.after(250, self._watch_focus)
+            return
+        ours = self._our_hwnds()
+        foreground_ours = winutil.foreground_is_ours(ours)
+        if not self._focus_acquired:
+            # Some window managers refuse foreground activation (for example
+            # when the launcher was opened over IPC). Keep the box on screen
+            # instead of hiding it instantly in that case.
+            if foreground_ours:
+                self._focus_acquired = True
+            else:
+                self._focus_job = self.after(500, self._watch_focus)
+                return
+        if not foreground_ours:
+            self.callbacks.on_close()
+            return
+        self._focus_job = self.after(400, self._watch_focus)
+
+    # -- input handling ----------------------------------------------------
+
+    def _sync_placeholder(self, _event=None) -> None:
+        if self.entry.get():
+            self.placeholder.place_forget()
+        else:
+            self.placeholder.place(x=32, rely=0.5, anchor="w")
+
+    def _entry_focus_in(self, _event=None) -> None:
+        self.entry_wrap.configure(highlightbackground=T.ACCENT)
+        self.prompt_mark.configure(fg=T.ACCENT_HOVER)
+        self._sync_placeholder()
+
+    def _entry_focus_out(self, _event=None) -> None:
+        self.entry_wrap.configure(highlightbackground=T.BORDER_SOFT)
+        self.prompt_mark.configure(fg=T.ACCENT)
+
+    def _submit_event(self, _event=None):
+        self._submit_clicked()
+        return "break"
+
+    def _submit_clicked(self) -> None:
+        if self._busy:
+            return
+        text = self.entry.get().strip()
+        if not text and self._mode == "ask" and self._capture is None:
+            self.entry.focus_set()
+            return
+        if text:
+            if not self._history or self._history[-1] != text:
+                self._history.append(text)
+            self._history_index = len(self._history)
+        self._last_query = text
+        self.callbacks.on_submit(text, self._mode)
+
+    def _toggle_mode_event(self, _event=None):
+        self.set_mode("web" if self._mode == "ask" else "ask", notify=True)
+        return "break"
+
+    def _clear_entry(self, _event=None):
+        self.entry.delete(0, "end")
+        self._sync_placeholder()
+        return "break"
+
+    def _history_up(self, _event=None):
+        if not self._history:
+            return "break"
+        self._history_index = max(0, self._history_index - 1)
+        self.entry.delete(0, "end")
+        self.entry.insert(0, self._history[self._history_index])
+        self._sync_placeholder()
+        return "break"
+
+    def _history_down(self, _event=None):
+        if not self._history:
+            return "break"
+        self._history_index = min(len(self._history), self._history_index + 1)
+        self.entry.delete(0, "end")
+        if self._history_index < len(self._history):
+            self.entry.insert(0, self._history[self._history_index])
+        self._sync_placeholder()
+        return "break"
+
+    def _on_escape(self, _event=None):
+        if self._busy:
+            self.callbacks.on_stop()
+        else:
+            self.callbacks.on_close()
+        return "break"
+
+    # -- drag --------------------------------------------------------------
+
+    def _start_drag(self, event):
+        self._drag_offset = (event.x_root - self._x, event.y_root - self._y)
+
+    def _on_drag(self, event):
+        if not self._drag_offset:
+            return
+        ox, oy = self._drag_offset
+        self._x = event.x_root - ox
+        self._y = event.y_root - oy
+        self.geometry(winutil.geometry_string(
+            self._width, self.winfo_height(), self._x, self._y))
+
+    # -- answer panel ------------------------------------------------------
+
+    def _reset_answer_panel(self) -> None:
+        self._stop_thinking()
+        self.answer_wrap.pack_forget()
+        self._answer_visible = False
+        self._busy = False
+        self._set_answer_text("")
+        self.answer_meta.configure(text="")
+        self.copy_link.pack_forget()
+        self.stop_link.pack_forget()
+        self.new_link.pack_forget()
+        self._clear_notice_actions()
+        self.primary.set_enabled(True)
+        self.primary.set_text("SEARCH" if self._mode == "web" else "ASK")
+
+    def start_new(self) -> None:
+        self._last_query = ""
+        self._reset_answer_panel()
+        self.entry.delete(0, "end")
+        self._sync_placeholder()
+        self._resize_to_fit()
+        self.entry.focus_set()
+
+    def _show_answer_panel(self) -> None:
+        if not self._answer_visible:
+            self.answer_wrap.pack(fill="both", expand=True, before=self.footer)
+            self._answer_visible = True
+        self._clear_notice_actions()
+        self.copy_link.pack_forget()
+        self.new_link.pack_forget()
+        self.stop_link.pack(side="right")
+
+    def _set_answer_text(self, text: str) -> None:
+        self.answer_text.configure(state="normal")
+        self.answer_text.delete("1.0", "end")
+        if text:
+            self.answer_text.insert("1.0", text)
+        self.answer_text.configure(state="disabled")
+
+    def _clear_notice_actions(self) -> None:
+        for widget in self._notice_buttons:
+            widget.destroy()
+        self._notice_buttons = []
+
+    def _add_notice_actions(self, actions: list[tuple[str, str, Callable[[], None]]]) -> None:
+        self._clear_notice_actions()
+        for text, style, command in actions:
+            if style == "primary":
+                button = PillButton(
+                    self.notice_actions, text, command, width=112, height=26,
+                    bg=T.BG, fg=T.ON_ACCENT, fill=T.ACCENT,
+                    hover_fill=T.ACCENT_HOVER, font=self.fonts.label_bold)
+            elif style == "danger":
+                button = PillButton(
+                    self.notice_actions, text, command, width=100, height=26,
+                    bg=T.BG, fg=T.ERROR, fill=T.FIELD, hover_fill=T.FIELD_HOVER,
+                    font=self.fonts.label_bold)
+            else:
+                button = PillButton(
+                    self.notice_actions, text, command, width=106, height=26,
+                    bg=T.BG, fg=T.TEXT_SOFT, fill=T.FIELD, hover_fill=T.FIELD_HOVER,
+                    border=T.BORDER, font=self.fonts.label)
+            button.pack(side="left", padx=(0, 6))
+            self._notice_buttons.append(button)
+
+    def _render_text(self, blocks: list[tuple[str, str]]) -> None:
+        self.answer_text.configure(state="normal")
+        self.answer_text.delete("1.0", "end")
+        for tag, text in blocks:
+            self.answer_text.insert("end", text, tag)
+        self.answer_text.configure(state="disabled")
+        self.answer_text.yview_moveto(0)
+
+    def begin_answer(self, query: str, provider: Provider | None) -> None:
+        self._busy = True
+        self._stream_seen = False
+        self._answer_md = ""
+        self._show_answer_panel()
+        self.answer_meta.configure(text=truncate(provider.display, 34)
+                                   if provider else "")
+        self.copy_link.pack_forget()
+        self.new_link.pack_forget()
+        self.stop_link.pack(side="right")
+        self.answer_text.configure(height=4)
+        self._render_text([("analyzing", "▰▱▱▱  ANALYZING")])
+        self.primary.set_text("WAIT")
+        self._start_thinking()
+        self._resize_to_fit()
+
+    def _start_thinking(self) -> None:
+        self._stop_thinking()
+        self._thinking_step = 0
+        self._thinking_job = self.after(380, self._animate_thinking)
+
+    def _stop_thinking(self) -> None:
+        if self._thinking_job:
+            try:
+                self.after_cancel(self._thinking_job)
+            except tk.TclError:
+                pass
+            self._thinking_job = None
+
+    def _animate_thinking(self) -> None:
+        self._thinking_job = None
+        if not self._busy or self._stream_seen:
+            return
+        self._thinking_step = (self._thinking_step + 1) % 4
+        frames = ("▰▱▱▱", "▰▰▱▱", "▰▰▰▱", "▰▰▰▰")
+        self._render_text([("analyzing", f"{frames[self._thinking_step]}  ANALYZING")])
+        self._thinking_job = self.after(300, self._animate_thinking)
+
+    def append_stream(self, chunk: str) -> None:
+        if not chunk:
+            return
+        if not self._answer_visible:
+            self._show_answer_panel()
+        if not self._stream_seen:
+            self._stream_seen = True
+            self._stop_thinking()
+            self._set_answer_text("")
+        self.answer_text.configure(state="normal")
+        self.answer_text.insert("end", chunk, ("stream",))
+        self.answer_text.configure(state="disabled")
+        self.answer_text.see("end")
+        self._answer_md += chunk
+
+    def finish_answer(self, markdown: str, elapsed: float) -> None:
+        self._busy = False
+        self._stop_thinking()
+        self._answer_md = markdown
+        self.answer_meta.configure(text=f"{elapsed:.1f}s")
+        self.stop_link.pack_forget()
+        self.copy_link.pack(side="right")
+        self.new_link.pack(side="right")
+        self.primary.set_enabled(True)
+        self.primary.set_text("SEARCH" if self._mode == "web" else "ASK")
+        self._render_markdown(markdown)
+        self._fit_answer_height(markdown)
+
+    def show_error(self, message: str, retry: Callable[[], None] | None = None) -> None:
+        self._busy = False
+        self._stop_thinking()
+        self._show_answer_panel()
+        self.stop_link.pack_forget()
+        self.copy_link.pack_forget()
+        self.new_link.pack_forget()
+        self.answer_meta.configure(text="")
+        self._render_text([
+            ("error_title", "Couldn’t get an answer\n"),
+            ("body", message),
+        ])
+        self._fit_text_lines(3, 6)
+        actions: list[tuple[str, str, Callable[[], None]]] = []
+        if retry:
+            actions.append(("Try again", "secondary", retry))
+        actions.append(("Settings", "primary", self.callbacks.on_settings))
+        self._add_notice_actions(actions)
+        self.primary.set_enabled(True)
+        self.primary.set_text("SEARCH" if self._mode == "web" else "ASK")
+        self._resize_to_fit()
+
+    def show_stopped(self, retry: Callable[[], None] | None = None) -> None:
+        self._busy = False
+        self._stop_thinking()
+        self._show_answer_panel()
+        self.stop_link.pack_forget()
+        self.copy_link.pack_forget()
+        self.new_link.pack_forget()
+        self.answer_meta.configure(text="")
+        self._render_text([("muted", "Stopped.")])
+        self.answer_text.configure(height=2)
+        if retry:
+            self._add_notice_actions([("Try again", "secondary", retry)])
+        self.primary.set_enabled(True)
+        self.primary.set_text("SEARCH" if self._mode == "web" else "ASK")
+        self._resize_to_fit()
+
+    def show_vision_notice(self, provider: Provider,
+                           ask_anyway: Callable[[], None]) -> None:
+        self._busy = False
+        self._show_answer_panel()
+        self.stop_link.pack_forget()
+        self.copy_link.pack_forget()
+        self.new_link.pack_forget()
+        self.answer_meta.configure(text="")
+        self._render_text([
+            ("notice_title", "This model can’t see screenshots\n"),
+            ("body", f"{provider.name} works with text only, so the attached image "
+                     "would be ignored. Switch to a vision model or ask without "
+                     "the screenshot."),
+        ])
+        self._fit_text_lines(3, 7)
+        self._add_notice_actions([
+            ("Open settings", "primary", self.callbacks.on_settings),
+            ("Ask without it", "secondary", ask_anyway),
+        ])
+        self._resize_to_fit()
+
+    def show_connect_notice(self, provider: Provider) -> None:
+        self._busy = False
+        self._show_answer_panel()
+        self.stop_link.pack_forget()
+        self.copy_link.pack_forget()
+        self.new_link.pack_forget()
+        self.answer_meta.configure(text="")
+        detail = provider.issue or "Add a model so CursorAsk can answer questions."
+        self._render_text([
+            ("notice_title", "Connect a model\n"),
+            ("body", detail + "\n"),
+            ("muted", "Screenshot stays local until you ask. Web search needs no key."),
+        ])
+        self._fit_text_lines(3, 6)
+        self._add_notice_actions([
+            ("Open Settings", "primary", self.callbacks.on_settings),
+            ("Search the web", "secondary", lambda: self.set_mode("web", notify=True)),
+        ])
+        self._resize_to_fit()
+        self.primary.set_enabled(True)
+        self.primary.set_text("SEARCH" if self._mode == "web" else "ASK")
+
+    def show_empty_notice(self) -> None:
+        self._show_answer_panel()
+        self._render_text([
+            ("body", "Ask a question about what’s on screen, or attach a screenshot "
+                     "and press Enter."),
+        ])
+        self.answer_text.configure(height=3)
+        self._resize_to_fit()
+
+    def _fit_answer_height(self, markdown: str) -> None:
+        self._fit_text_lines(min_lines=3, max_lines=12)
+        self._resize_to_fit()
+
+    def _fit_text_lines(self, min_lines: int = 3, max_lines: int = 12) -> None:
+        """Size the Text to its rendered content, capped to keep the box compact."""
+        try:
+            self.answer_text.configure(height=min_lines)
+            self.update_idletasks()
+            count = self.answer_text.count("1.0", "end-1c", "displaylines")
+            lines = int(count[0]) if count else min_lines
+        except (tk.TclError, TypeError, IndexError):
+            lines = min_lines
+        self.answer_text.configure(
+            height=max(min_lines, min(max_lines, lines)))
+
+    def _resize_to_fit(self) -> None:
+        if not self._visible:
+            return
+        self.update_idletasks()
+        height = self._desired_height()
+        self._apply_geometry(height)
+
+    def _copy_answer(self) -> None:
+        text = self._answer_md.strip()
+        if not text:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.copy_link.configure(text="COPIED")
+        self.after(1200, lambda: self.copy_link.configure(text="COPY"))
+
+    # -- markdown ----------------------------------------------------------
+
+    _INLINE_RE = re.compile(
+        r"(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\n]+\*|\[[^\]\n]+\]\([^)\s]+\))")
+
+    def _render_markdown(self, markdown: str) -> None:
+        self.answer_text.configure(state="normal")
+        self.answer_text.delete("1.0", "end")
+        lines = markdown.replace("\r\n", "\n").split("\n")
+        in_code = False
+        code_lines: list[str] = []
+        for raw in lines:
+            line = raw.rstrip()
+            if line.strip().startswith("```"):
+                if in_code:
+                    self._insert_code_block(code_lines)
+                    code_lines = []
+                    in_code = False
+                else:
+                    in_code = True
+                continue
+            if in_code:
+                code_lines.append(line)
+                continue
+            stripped = line.strip()
+            if not stripped:
+                self.answer_text.insert("end", "\n", ("body",))
+                continue
+            if stripped.startswith("#"):
+                level = len(stripped) - len(stripped.lstrip("#"))
+                title = stripped[level:].strip()
+                self._insert_inline(title, ("h1" if level == 1 else "h2",))
+                self.answer_text.insert("end", "\n", ("body",))
+                continue
+            if stripped.startswith(("- ", "* ", "• ")):
+                bullet_text = stripped[2:].strip()
+                self.answer_text.insert("end", "▸  ", ("bullet", "marker"))
+                self._insert_inline(bullet_text, ("bullet",))
+                self.answer_text.insert("end", "\n", ("bullet",))
+                continue
+            number = re.match(r"^(\d{1,2})[.)]\s+(.*)$", stripped)
+            if number:
+                self.answer_text.insert("end", f"{number.group(1)}.  ",
+                                        ("bullet", "marker"))
+                self._insert_inline(number.group(2), ("bullet",))
+                self.answer_text.insert("end", "\n", ("bullet",))
+                continue
+            if stripped.startswith(">"):
+                self._insert_inline(stripped.lstrip("> ").strip(), ("muted",))
+                self.answer_text.insert("end", "\n", ("muted",))
+                continue
+            if re.fullmatch(r"[-*_]{3,}", stripped):
+                self.answer_text.insert("end", "─" * 46 + "\n", ("muted",))
+                continue
+            if stripped.startswith("|") and stripped.endswith("|"):
+                self.answer_text.insert("end", stripped + "\n", ("inline",))
+                continue
+            self._insert_inline(line, ("body",))
+            self.answer_text.insert("end", "\n", ("body",))
+        if in_code and code_lines:
+            self._insert_code_block(code_lines)
+        self.answer_text.configure(state="disabled")
+        self.answer_text.see("1.0")
+
+    def _insert_code_block(self, lines: list[str]) -> None:
+        for line in lines:
+            self.answer_text.insert("end", line + "\n", ("codeblock",))
+
+    def _insert_inline(self, text: str, base_tags: tuple[str, ...]) -> None:
+        position = 0
+        link_index = 0
+        for match in self._INLINE_RE.finditer(text):
+            if match.start() > position:
+                self.answer_text.insert("end", text[position:match.start()], base_tags)
+            token = match.group(0)
+            if token.startswith("**"):
+                self.answer_text.insert("end", token[2:-2], base_tags + ("bold",))
+            elif token.startswith("`"):
+                self.answer_text.insert("end", token[1:-1], ("inline",))
+            elif token.startswith("["):
+                label, _, url = token[1:-1].partition("](")
+                url = url[:-1]
+                tag = f"link{link_index}"
+                link_index += 1
+                self.answer_text.tag_configure(tag, foreground=T.LINK, underline=True)
+                self.answer_text.insert("end", label, ("link", tag))
+                self.answer_text.tag_bind(
+                    tag, "<Button-1>",
+                    lambda _e, target=url: self._open_link(target))
+                self.answer_text.tag_bind(
+                    tag, "<Enter>",
+                    lambda _e: self.answer_text.configure(cursor="hand2"))
+                self.answer_text.tag_bind(
+                    tag, "<Leave>",
+                    lambda _e: self.answer_text.configure(cursor="arrow"))
+            elif token.startswith("*"):
+                self.answer_text.insert("end", token[1:-1], base_tags + ("italic",))
+            position = match.end()
+        if position < len(text):
+            self.answer_text.insert("end", text[position:], base_tags)
+
+    def _open_link(self, url: str) -> None:
+        if url.startswith("#"):
+            return
+        if not re.match(r"^https?://", url, re.IGNORECASE):
+            url = "https://" + url
+        webbrowser.open(url)
+
+    # -- misc --------------------------------------------------------------
+
+    def flash_entry_hint(self, text: str) -> None:
+        self.placeholder.configure(text=text, fg=T.WARN)
+        self.placeholder.place(x=32, rely=0.5, anchor="w")
+        self.after(1600, lambda: (self.placeholder.configure(
+            text="Ask your screen…" if self._mode == "ask"
+            else "Search or open a URL…", fg=T.FAINT), self._sync_placeholder()))
+
+    def destroy_launcher(self) -> None:
+        self._stop_thinking()
+        if self._focus_job:
+            try:
+                self.after_cancel(self._focus_job)
+            except tk.TclError:
+                pass
+        self.destroy()
+
+
+# ---------------------------------------------------------------------------
+# Toast
+# ---------------------------------------------------------------------------
+
+class Toast(tk.Toplevel):
+    """Small non-interactive status popup near the bottom-right corner."""
+
+    def __init__(self, master: tk.Misc, title: str, body: str = "",
+                 accent: str = T.ACCENT, duration: int = 3200):
+        super().__init__(master)
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        self.configure(bg=T.BORDER)
+        self.withdraw()
+        fonts = Fonts(self)
+        outer = tk.Frame(self, bg=T.BORDER)
+        outer.pack(fill="both", expand=True, padx=1, pady=1)
+        panel = tk.Frame(outer, bg=T.BG_SOFT)
+        panel.pack(fill="both", expand=True)
+        strip = tk.Frame(panel, bg=accent, width=3)
+        strip.pack(side="left", fill="y")
+        content = tk.Frame(panel, bg=T.BG_SOFT)
+        content.pack(side="left", fill="both", expand=True, padx=14, pady=11)
+        tk.Label(content, text=title, bg=T.BG_SOFT, fg=T.TEXT,
+                 font=fonts.toast_title).pack(anchor="w")
+        if body:
+            tk.Label(content, text=body, bg=T.BG_SOFT, fg=T.MUTED,
+                     font=fonts.toast_body, justify="left",
+                     wraplength=330).pack(anchor="w", pady=(3, 0))
+        self.update_idletasks()
+        width = max(self.winfo_reqwidth(), 260)
+        height = self.winfo_reqheight()
+        mon = winutil.monitor_for_cursor()
+        x = mon.work.right - width - 20
+        y = mon.work.bottom - height - 20
+        self.geometry(winutil.geometry_string(width, height, x, y))
+        self.deiconify()
+        self.lift()
+        try:
+            hwnd = int(self.wm_frame(), 16)
+            winutil.round_corners(hwnd, True)
+            winutil.make_tool_window(hwnd)
+            winutil.set_border_color(hwnd, winutil.colorref("#163848"))
+        except (tk.TclError, ValueError):
+            pass
+        self.after(duration, self._close)
+
+    def _close(self) -> None:
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
