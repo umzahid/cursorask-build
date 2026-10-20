@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "CursorAsk"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 IS_FROZEN = bool(getattr(sys, "frozen", False))

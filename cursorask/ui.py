@@ -65,7 +65,7 @@ class Fonts:
     """Font instances must be created after Tk's root exists."""
 
     def __init__(self, root: tk.Misc):
-        self.brand = tkfont.Font(root=root, family=BRAND_FAMILY, size=8,
+        self.brand = tkfont.Font(root=root, family=BRAND_FAMILY, size=9,
                                  weight="bold")
         self.entry = tkfont.Font(root=root, family=UI_FAMILY, size=13)
         self.body = tkfont.Font(root=root, family=UI_FAMILY, size=9)
@@ -74,6 +74,7 @@ class Fonts:
         self.label = tkfont.Font(root=root, family=UI_FAMILY, size=7)
         self.label_bold = tkfont.Font(root=root, family=UI_FAMILY, size=7,
                                       weight="bold")
+        self.tiny = tkfont.Font(root=root, family=UI_FAMILY, size=6)
         self.answer = tkfont.Font(root=root, family=UI_FAMILY, size=10)
         self.answer_bold = tkfont.Font(root=root, family=UI_FAMILY, size=10,
                                        weight="bold")
@@ -274,6 +275,130 @@ class Toggle(tk.Canvas):
 
     def set(self, value: bool) -> None:
         self._value = bool(value)
+        self._draw()
+
+
+class AssistantAvatar(tk.Canvas):
+    """Small glowing assistant orb used as the product mark."""
+
+    def __init__(self, master: tk.Misc, *, bg: str, size: int = 28):
+        super().__init__(master, width=size, height=size, bg=bg,
+                         highlightthickness=0, bd=0)
+        cx = cy = size / 2
+        self.create_oval(1, 1, size - 1, size - 1,
+                         fill="#06141E", outline=T.ACCENT_DARK)
+        self.create_arc(3, 3, size - 3, size - 3, start=28, extent=232,
+                        style="arc", outline=T.ACCENT, width=1)
+        self.create_arc(6, 6, size - 6, size - 6, start=214, extent=168,
+                        style="arc", outline=T.ACCENT2, width=1)
+        self.create_oval(cx - 5, cy - 5, cx + 5, cy + 5,
+                         fill=T.ACCENT_DARK, outline=T.ACCENT)
+        self.create_oval(cx - 3, cy - 3, cx + 3, cy + 3,
+                         fill=T.ACCENT, outline="")
+        self.create_oval(cx - 1, cy - 2, cx + 1, cy,
+                         fill="#E8FFFF", outline="")
+        self.create_oval(size - 7, 2, size - 3, 6,
+                         fill=T.MINT, outline="")
+
+
+class InputShell(tk.Canvas):
+    """Rounded composer chrome drawn behind a real Tk Entry."""
+
+    def __init__(self, master: tk.Misc, *, height: int = 48, bg: str = T.BG):
+        super().__init__(master, height=height, bg=bg, bd=0,
+                         highlightthickness=0)
+        self._focused = False
+        self.bind("<Configure>", lambda _e: self.redraw())
+        self.after_idle(self.redraw)
+
+    def set_focused(self, focused: bool) -> None:
+        if focused == self._focused:
+            return
+        self._focused = focused
+        self.redraw()
+
+    def redraw(self) -> None:
+        self.delete("chrome")
+        width = max(2, self.winfo_width())
+        height = max(2, self.winfo_height())
+        draw_round_rect(
+            self, 1, 1, width - 1, height - 1, 13,
+            fill=T.FIELD,
+            outline=T.ACCENT if self._focused else T.BORDER,
+            width=1, tags="chrome")
+        draw_round_rect(
+            self, 4, 4, width - 4, height - 4, 10,
+            outline=T.ACCENT_DARK if self._focused else T.BORDER_SOFT,
+            width=1, tags="chrome")
+
+
+class SendOrb(tk.Canvas):
+    """Circular submit/stop button embedded in the composer."""
+
+    def __init__(self, master: tk.Misc, command: Callable[[], None], *,
+                 bg: str, size: int = 32):
+        super().__init__(master, width=size, height=size, bg=bg,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._command = command
+        self._size = size
+        self._enabled = True
+        self._hover = False
+        self._fill = T.ACCENT
+        self._hover_fill = T.ACCENT_HOVER
+        self._fg = T.ON_ACCENT
+        self._glyph = "↑"
+        self._draw()
+        self.bind("<Button-1>", self._on_release)
+        self.bind("<Enter>", lambda _e: self._set_hover(True))
+        self.bind("<Leave>", lambda _e: self._set_hover(False))
+
+    def _draw(self) -> None:
+        self.delete("all")
+        size = self._size
+        if not self._enabled:
+            fill, fg, outline = T.FIELD, T.DIM, T.BORDER_SOFT
+        else:
+            fill = self._hover_fill if self._hover else self._fill
+            fg, outline = self._fg, fill
+        self.create_oval(1, 1, size - 1, size - 1,
+                         fill=fill, outline=outline)
+        self.create_oval(5, 5, size - 5, size - 5,
+                         outline=_mix_color(fill, "#FFFFFF", 0.35), width=1)
+        self.create_text(size / 2, size / 2 - 1, text=self._glyph,
+                         fill=fg, font=("Segoe UI Symbol", 13, "bold"))
+
+    def _set_hover(self, active: bool) -> None:
+        if not self._enabled:
+            return
+        self._hover = active
+        self._draw()
+
+    def _on_release(self, _event=None) -> None:
+        if self._enabled and self._command:
+            self._command()
+
+    def set_text(self, text: str) -> None:
+        upper = text.upper()
+        if upper == "WAIT":
+            self._glyph = "…"
+        elif upper in ("SEARCH", "WEB"):
+            self._glyph = "↗"
+        else:
+            self._glyph = "↑"
+        self._draw()
+
+    def set_enabled(self, enabled: bool) -> None:
+        self._enabled = bool(enabled)
+        self.configure(cursor="hand2" if enabled else "")
+        self._draw()
+
+    def set_style(self, *, fill: str | None = None, fg: str | None = None,
+                  hover_fill: str | None = None, **_ignored) -> None:
+        if fill is not None:
+            self._fill = fill
+            self._hover_fill = hover_fill if hover_fill is not None else fill
+        if fg is not None:
+            self._fg = fg
         self._draw()
 
 
@@ -636,10 +761,12 @@ class Overlay(tk.Tk):
 
     def __init__(self, callbacks: OverlayCallbacks,
                  hotkey_text: str = "Ctrl + Alt + Space",
+                 voice_hotkey_text: str = "Ctrl + Alt + V",
                  hide_on_focus_loss: bool = True):
         super().__init__()
         self.callbacks = callbacks
         self._hotkey_text = hotkey_text
+        self._voice_hotkey_text = voice_hotkey_text
         self._hide_on_focus_loss = hide_on_focus_loss
         self.title("CursorAsk")
         self.withdraw()
@@ -732,28 +859,25 @@ class Overlay(tk.Tk):
         self.voice_stage.pack(fill="x")
 
         # Input field ------------------------------------------------------
-        self.entry_wrap = tk.Frame(
-            self.inner, bg=T.FIELD, highlightthickness=1,
-            highlightbackground=T.BORDER_SOFT, highlightcolor=T.ACCENT)
+        self.entry_wrap = InputShell(self.inner, height=48, bg=T.BG)
         self.entry_wrap.pack(fill="x", padx=14, pady=(8, 0))
         entry_line = max(22, int(self.fonts.entry.metrics("linespace")))
-        entry_height = max(40, entry_line + 14)
-        entry_y = max(4, (entry_height - entry_line) // 2 - 1)
+        entry_y = max(4, (48 - entry_line) // 2 - 1)
         self.prompt_mark = tk.Label(
             self.entry_wrap, text="❯", bg=T.FIELD, fg=T.ACCENT,
-            font=("Segoe UI Symbol", 10), bd=0)
-        self.prompt_mark.place(x=11, rely=0.5, anchor="w")
+            font=("Segoe UI Symbol", 11), bd=0)
+        self.prompt_mark.place(x=15, rely=0.5, anchor="w")
         self.entry = tk.Entry(
             self.entry_wrap, bg=T.FIELD, fg=T.TEXT, insertbackground=T.ACCENT,
             relief="flat", bd=0, highlightthickness=0,
             font=self.fonts.entry, selectbackground=T.SELECT,
             selectforeground="#FFFFFF")
-        self.entry.place(x=32, y=entry_y, relwidth=1.0, width=-44,
+        self.entry.place(x=36, y=entry_y, relwidth=1.0, width=-152,
                          height=entry_line + 4)
         self.placeholder = tk.Label(
             self.entry_wrap, text="Ask your screen…",
             bg=T.FIELD, fg=T.FAINT, font=self.fonts.entry, cursor="xterm")
-        self.placeholder.place(x=32, rely=0.5, anchor="w")
+        self.placeholder.place(x=36, rely=0.5, anchor="w")
         self.placeholder.bind("<Button-1>", lambda _e: self.entry.focus_set())
         self.entry.bind("<KeyRelease>", self._sync_placeholder, add="+")
         self.entry.bind("<FocusIn>", self._entry_focus_in, add="+")
@@ -764,16 +888,34 @@ class Overlay(tk.Tk):
         self.entry.bind("<Up>", self._history_up)
         self.entry.bind("<Down>", self._history_down)
         self.entry.bind("<Control-l>", self._clear_entry)
-        self.entry_wrap.configure(height=entry_height)
-        self.entry_wrap.pack_propagate(False)
+        self.entry_wrap.bind("<Button-1>", lambda _e: self.entry.focus_set())
 
-        # Context (screenshot) row ----------------------------------------
-        self.context_row = tk.Frame(self.inner, bg=T.BG)
+        self.field_cover = tk.Frame(
+            self.entry_wrap, bg=T.FIELD, bd=0, highlightthickness=0)
+        self.field_cover.place(relx=1.0, x=-136, rely=0.5, anchor="w",
+                               width=136, height=42)
+        self.field_cover.bind("<Button-1>",
+                              lambda _e: self.entry.focus_set())
+
+        self.voice_button = MicOrb(
+            self.entry_wrap, self.callbacks.on_voice, bg=T.FIELD, size=28)
+        self.voice_button.place(relx=1.0, x=-54, rely=0.5, anchor="center")
+        self.primary = SendOrb(
+            self.entry_wrap, self._submit_clicked, bg=T.FIELD, size=32)
+        self.primary.place(relx=1.0, x=-21, rely=0.5, anchor="center")
+
+        # Context (screenshot) dock ---------------------------------------
+        self.context_row = tk.Frame(
+            self.inner, bg=T.PANEL, highlightthickness=1,
+            highlightbackground=T.BORDER_SOFT)
         self.context_row.pack(fill="x", padx=14, pady=(6, 0))
-        self.ctx_left = tk.Frame(self.context_row, bg=T.BG)
-        self.ctx_left.pack(side="left", fill="x", expand=True)
-        self.ctx_actions = tk.Frame(self.context_row, bg=T.BG)
-        self.ctx_actions.pack(side="right")
+        self.ctx_accent = tk.Frame(self.context_row, bg=T.ACCENT, width=2)
+        self.ctx_accent.pack(side="left", fill="y")
+        self.ctx_left = tk.Frame(self.context_row, bg=T.PANEL)
+        self.ctx_left.pack(side="left", fill="x", expand=True,
+                           padx=(9, 0), pady=3)
+        self.ctx_actions = tk.Frame(self.context_row, bg=T.PANEL)
+        self.ctx_actions.pack(side="right", padx=(0, 8))
 
         # Answer ------------------------------------------------------------
         self.answer_wrap = tk.Frame(self.inner, bg=T.BG)
@@ -792,14 +934,17 @@ class Overlay(tk.Tk):
         self.hints = tk.Frame(self.footer, bg=T.BG)
         self.hints.pack(side="left")
         self._build_hints()
-        self.primary = PillButton(
-            self.footer, "ASK", self._submit_clicked, width=74, height=26,
-            bg=T.BG, fg=T.ON_ACCENT, fill=T.ACCENT,
-            hover_fill=T.ACCENT_HOVER, font=self.fonts.label_bold)
-        self.primary.pack(side="right")
-        self.voice_button = MicOrb(
-            self.footer, self.callbacks.on_voice, bg=T.BG, size=28)
-        self.voice_button.pack(side="right", padx=(0, 8))
+        self.footer_status = tk.Frame(self.footer, bg=T.BG)
+        self.footer_status.pack(side="right")
+        self.footer_dot = tk.Label(
+            self.footer_status, text="●", bg=T.BG, fg=T.ACCENT,
+            font=self.fonts.tiny)
+        self.footer_dot.pack(side="left", padx=(0, 4))
+        self.footer_hint = tk.Label(
+            self.footer_status,
+            text=f"VOICE  {self._voice_hotkey_text.upper()}",
+            bg=T.BG, fg=T.DIM, font=self.fonts.tiny)
+        self.footer_hint.pack(side="left")
         self.bottom_space = tk.Frame(self.inner, bg=T.BG, height=9)
         self.bottom_space.pack(fill="x")
 
@@ -807,7 +952,7 @@ class Overlay(tk.Tk):
 
     def _build_header(self) -> None:
         self.header = tk.Frame(self.inner, bg=T.BG)
-        self.header.pack(fill="x", padx=14, pady=(8, 0))
+        self.header.pack(fill="x", padx=14, pady=(7, 0))
         self.header.bind("<ButtonPress-1>", self._start_drag)
         self.header.bind("<B1-Motion>", self._on_drag)
 
@@ -816,44 +961,58 @@ class Overlay(tk.Tk):
         brand.bind("<ButtonPress-1>", self._start_drag)
         brand.bind("<B1-Motion>", self._on_drag)
 
-        self.mark = tk.Canvas(brand, width=15, height=15, bg=T.BG,
-                              highlightthickness=0, bd=0)
-        self.mark.pack(side="left", padx=(0, 6))
-        self.mark.create_polygon(
-            7.5, 0.8, 14.2, 7.5, 7.5, 14.2, 0.8, 7.5,
-            fill=T.ACCENT_DARK, outline=T.ACCENT, width=1)
-        self.mark.create_oval(6, 6, 9, 9, fill=T.ACCENT, outline="")
+        self.avatar = AssistantAvatar(brand, bg=T.BG, size=28)
+        self.avatar.pack(side="left", padx=(0, 8))
 
+        self.brand_text = tk.Frame(brand, bg=T.BG)
+        self.brand_text.pack(side="left")
+        self.brand_text.bind("<ButtonPress-1>", self._start_drag)
+        self.brand_text.bind("<B1-Motion>", self._on_drag)
+
+        top_line = tk.Frame(self.brand_text, bg=T.BG)
+        top_line.pack(anchor="w")
+        top_line.bind("<ButtonPress-1>", self._start_drag)
+        top_line.bind("<B1-Motion>", self._on_drag)
         self.brand_label = tk.Label(
-            brand, text="CURSOR", bg=T.BG, fg=T.TEXT,
+            top_line, text="CURSOR", bg=T.BG, fg=T.TEXT,
             font=self.fonts.brand)
         self.brand_label.pack(side="left")
         self.brand_slash = tk.Label(
-            brand, text="//", bg=T.BG, fg=T.ACCENT2,
+            top_line, text="//", bg=T.BG, fg=T.ACCENT2,
             font=self.fonts.brand)
-        self.brand_slash.pack(side="left")
+        self.brand_slash.pack(side="left", padx=(4, 3))
         self.brand_suffix = tk.Label(
-            brand, text="ASK", bg=T.BG, fg=T.ACCENT,
+            top_line, text="OS", bg=T.BG, fg=T.ACCENT,
             font=self.fonts.brand)
         self.brand_suffix.pack(side="left")
+        self.brand_sub = tk.Label(
+            self.brand_text, text="SCREEN INTELLIGENCE", bg=T.BG, fg=T.DIM,
+            font=self.fonts.tiny)
+        self.brand_sub.pack(anchor="w", pady=(1, 0))
         for widget in (self.brand_label, self.brand_slash, self.brand_suffix,
-                       self.mark):
+                       self.brand_sub, self.avatar):
             widget.bind("<ButtonPress-1>", self._start_drag)
             widget.bind("<B1-Motion>", self._on_drag)
 
-        self.status_dot = tk.Canvas(self.header, width=7, height=7, bg=T.BG,
-                                    highlightthickness=0, bd=0)
-        self.status_dot.pack(side="left", padx=(12, 4))
+        self.model_chip = tk.Frame(
+            self.header, bg=T.PANEL, highlightthickness=1,
+            highlightbackground=T.BORDER_SOFT)
+        self.model_chip.pack(side="left", padx=(10, 0), pady=5)
+        self.status_dot = tk.Canvas(self.model_chip, width=6, height=6,
+                                    bg=T.PANEL, highlightthickness=0, bd=0)
+        self.status_dot.pack(side="left", padx=(6, 4))
         self._dot_ring = self.status_dot.create_oval(
-            0, 0, 6, 6, fill=T.ACCENT_DARK, outline="")
+            0, 0, 5, 5, fill=T.BORDER_SOFT, outline="")
         self._dot_core = self.status_dot.create_oval(
-            2, 2, 5, 5, fill=T.DIM, outline="")
-
+            2, 2, 4, 4, fill=T.DIM, outline="")
         self.provider_label = tk.Label(
-            self.header, text="NO MODEL", bg=T.BG, fg=T.DIM,
-            font=self.fonts.label, cursor="hand2")
-        self.provider_label.pack(side="left")
-        self.provider_label.bind("<Button-1>", lambda _e: self.callbacks.on_settings())
+            self.model_chip, text="NO MODEL", bg=T.PANEL, fg=T.DIM,
+            font=self.fonts.tiny, cursor="hand2")
+        self.provider_label.pack(side="left", padx=(0, 7))
+        self.provider_label.bind("<Button-1>",
+                                 lambda _e: self.callbacks.on_settings())
+        self.model_chip.bind("<Button-1>",
+                             lambda _e: self.callbacks.on_settings())
 
         self.settings_btn = tk.Label(
             self.header, text="⚙", bg=T.BG, fg=T.DIM,
@@ -871,38 +1030,48 @@ class Overlay(tk.Tk):
         self.close_btn.bind("<Enter>", lambda _e: self.close_btn.configure(fg=T.ERROR))
         self.close_btn.bind("<Leave>", lambda _e: self.close_btn.configure(fg=T.DIM))
 
-        self.mode_switch = tk.Frame(self.header, bg=T.BG)
-        self.mode_switch.pack(side="right", padx=(0, 8))
+        self.mode_switch = tk.Frame(
+            self.header, bg=T.PANEL, highlightthickness=1,
+            highlightbackground=T.BORDER_SOFT)
+        self.mode_switch.pack(side="right", padx=(0, 10), pady=5)
         self.ask_tab = PillButton(
             self.mode_switch, "ASK", lambda: self.set_mode("ask", notify=True),
-            width=38, height=20, bg=T.BG, fg=T.MUTED, fill=T.BG,
-            hover_fill=T.FIELD, font=self.fonts.label_bold)
-        self.ask_tab.pack(side="left")
+            width=36, height=20, bg=T.PANEL, fg=T.ACCENT, fill=T.ACCENT_DARK,
+            hover_fill=T.FIELD, font=self.fonts.tiny)
+        self.ask_tab.pack(side="left", padx=2, pady=2)
         self.web_tab = PillButton(
             self.mode_switch, "WEB", lambda: self.set_mode("web", notify=True),
-            width=38, height=20, bg=T.BG, fg=T.MUTED, fill=T.BG,
-            hover_fill=T.FIELD, font=self.fonts.label_bold)
-        self.web_tab.pack(side="left", padx=(2, 0))
+            width=36, height=20, bg=T.PANEL, fg=T.DIM, fill=T.PANEL,
+            hover_fill=T.FIELD, font=self.fonts.tiny)
+        self.web_tab.pack(side="left", padx=(0, 2), pady=2)
 
     def _update_status_dot(self, color: str) -> None:
-        self.status_dot.itemconfigure(self._dot_ring, fill=_mix_color(color, T.BG, 0.55))
+        self.status_dot.itemconfigure(
+            self._dot_ring, fill=_mix_color(color, T.PANEL, 0.55))
         self.status_dot.itemconfigure(self._dot_core, fill=color)
 
     def _build_answer_panel(self) -> None:
         header = tk.Frame(self.answer_panel, bg=T.BG)
         header.pack(fill="x", padx=14, pady=(6, 3))
-        self.assistant_orb = tk.Canvas(header, width=16, height=16, bg=T.BG,
+        self.assistant_orb = tk.Canvas(header, width=20, height=20, bg=T.BG,
                                        highlightthickness=0, bd=0)
-        self.assistant_orb.pack(side="left", padx=(0, 6))
-        draw_round_rect(self.assistant_orb, 0.5, 0.5, 15.5, 15.5, 7.5,
+        self.assistant_orb.pack(side="left", padx=(0, 7))
+        draw_round_rect(self.assistant_orb, 0.5, 0.5, 19.5, 19.5, 9.5,
                         fill=T.ACCENT_DARK, outline=T.ACCENT)
-        self.assistant_orb.create_oval(6, 6, 10, 10, fill=T.ACCENT, outline="")
+        self.assistant_orb.create_arc(3, 3, 17, 17, start=30, extent=220,
+                                      style="arc", outline=T.ACCENT2, width=1)
+        self.assistant_orb.create_oval(7, 7, 13, 13, fill=T.ACCENT, outline="")
+        self.assistant_orb.create_oval(9, 8, 11, 10, fill="#E8FFFF", outline="")
         self.answer_title = tk.Label(
             header, text="CURSOR", bg=T.BG, fg=T.ACCENT,
             font=self.fonts.label_bold)
         self.answer_title.pack(side="left")
+        self.answer_tag = tk.Label(
+            header, text="ANALYSIS", bg=T.BG, fg=T.DIM,
+            font=self.fonts.tiny)
+        self.answer_tag.pack(side="left", padx=(6, 0))
         self.answer_meta = tk.Label(
-            header, text="", bg=T.BG, fg=T.FAINT, font=self.fonts.label)
+            header, text="", bg=T.BG, fg=T.FAINT, font=self.fonts.tiny)
         self.answer_meta.pack(side="left", padx=(8, 0))
 
         self.answer_actions = tk.Frame(header, bg=T.BG)
@@ -920,6 +1089,11 @@ class Overlay(tk.Tk):
             self.answer_panel, bg=T.ANSWER_BG, highlightthickness=1,
             highlightbackground=T.BORDER_SOFT)
         self.answer_body.pack(fill="both", expand=True, padx=14, pady=(0, 1))
+        self.answer_rail = tk.Canvas(
+            self.answer_body, width=3, bg=T.ANSWER_BG, highlightthickness=0,
+            bd=0)
+        self.answer_rail.pack(side="left", fill="y")
+        self.answer_rail.bind("<Configure>", lambda _e: self._draw_answer_rail())
         self.answer_text = tk.Text(
             self.answer_body, bg=T.ANSWER_BG, fg=T.TEXT_SOFT,
             font=self.fonts.answer, wrap="word", relief="flat", bd=0,
@@ -936,6 +1110,17 @@ class Overlay(tk.Tk):
 
         self.notice_actions = tk.Frame(self.answer_panel, bg=T.BG)
         self.notice_actions.pack(fill="x", padx=14, pady=(0, 6))
+
+    def _draw_answer_rail(self) -> None:
+        self.answer_rail.delete("all")
+        height = max(1, self.answer_rail.winfo_height())
+        self.answer_rail.create_rectangle(
+            0, 0, 3, int(height * 0.55), fill=T.ACCENT, outline="")
+        self.answer_rail.create_rectangle(
+            0, int(height * 0.55), 3, int(height * 0.8), fill=T.ACCENT2,
+            outline="")
+        self.answer_rail.create_rectangle(
+            0, int(height * 0.8), 3, height, fill=T.ACCENT_DARK, outline="")
 
     def _setup_answer_tags(self) -> None:
         text = self.answer_text
@@ -985,14 +1170,14 @@ class Overlay(tk.Tk):
 
     def _micro_action(self, parent: tk.Misc, text: str,
                       command: Callable[[], None], *, fg: str = T.MUTED,
-                      hover: str = T.ACCENT) -> tk.Label:
-        label = tk.Label(parent, text=text, bg=T.BG, fg=fg,
+                      hover: str = T.ACCENT, bg: str = T.BG) -> tk.Label:
+        label = tk.Label(parent, text=text, bg=bg, fg=fg,
                          font=self.fonts.label_bold, cursor="hand2",
                          padx=5, pady=1)
         label.pack(side="right")
         label.bind("<Button-1>", lambda _e: command())
         label.bind("<Enter>", lambda _e: label.configure(fg=hover, bg=T.FIELD))
-        label.bind("<Leave>", lambda _e: label.configure(fg=fg, bg=T.BG))
+        label.bind("<Leave>", lambda _e: label.configure(fg=fg, bg=bg))
         return label
 
     def _build_hints(self) -> None:
@@ -1012,7 +1197,7 @@ class Overlay(tk.Tk):
     def set_mode(self, mode: str, notify: bool = False) -> None:
         self._mode = "web" if mode == "web" else "ask"
         if self._mode == "web":
-            self.ask_tab.set_style(fill=T.BG, fg=T.DIM)
+            self.ask_tab.set_style(fill=T.PANEL, fg=T.DIM)
             self.web_tab.set_style(fill="#0A302A", fg=T.MINT)
             self.primary.set_style(fill=T.MINT, fg=T.ON_ACCENT,
                                    hover_fill=T.MINT_HOVER)
@@ -1021,14 +1206,23 @@ class Overlay(tk.Tk):
             self.provider_label.configure(text="WEB SEARCH")
             self._update_status_dot(T.MINT)
             self.top_glow.set_colors(T.MINT, T.ACCENT2)
+            self.voice_button.place_forget()
+            self.entry.place_configure(width=-152)
+            self.footer_dot.configure(fg=T.MINT)
+            self.footer_hint.configure(text="WEB MODE")
         else:
-            self.ask_tab.set_style(fill="#0A2C36", fg=T.ACCENT)
-            self.web_tab.set_style(fill=T.BG, fg=T.DIM)
+            self.ask_tab.set_style(fill=T.ACCENT_DARK, fg=T.ACCENT)
+            self.web_tab.set_style(fill=T.PANEL, fg=T.DIM)
             self.primary.set_style(fill=T.ACCENT, fg=T.ON_ACCENT,
                                    hover_fill=T.ACCENT_HOVER)
             self.primary.set_text("ASK")
             self.placeholder.configure(text="Ask your screen…")
             self.top_glow.set_colors(T.ACCENT, T.ACCENT2)
+            self.voice_button.place(relx=1.0, x=-54, rely=0.5, anchor="center")
+            self.entry.place_configure(width=-152)
+            self.footer_dot.configure(fg=T.ACCENT)
+            self.footer_hint.configure(
+                text=f"VOICE  {self._voice_hotkey_text.upper()}")
             self._refresh_provider_label()
         # Screenshots are irrelevant to a web search, so keep the box compact.
         if self._mode == "web":
@@ -1077,31 +1271,34 @@ class Overlay(tk.Tk):
         for child in self.ctx_actions.winfo_children():
             child.destroy()
         self._thumb_photo = None
+        self.ctx_accent.configure(bg=T.ACCENT if capture else T.DIM)
 
         if capture is None:
-            icon = tk.Label(self.ctx_left, text="▣", bg=T.BG, fg=T.FAINT,
+            icon = tk.Label(self.ctx_left, text="▣", bg=T.PANEL, fg=T.FAINT,
                             font=self.fonts.icon)
             icon.pack(side="left", padx=(1, 8))
-            tk.Label(self.ctx_left, text="NO CONTEXT", bg=T.BG, fg=T.MUTED,
+            tk.Label(self.ctx_left, text="NO CONTEXT", bg=T.PANEL, fg=T.MUTED,
                      font=self.fonts.label_bold).pack(side="left")
             self._micro_action(self.ctx_actions, "REGION",
-                               self.callbacks.on_region, fg=T.MUTED)
+                               self.callbacks.on_region, fg=T.MUTED,
+                               bg=T.PANEL)
             self._micro_action(self.ctx_actions, "CAPTURE",
-                               self.callbacks.on_capture, fg=T.ACCENT)
+                               self.callbacks.on_capture, fg=T.ACCENT,
+                               bg=T.PANEL)
             return
 
         thumb = capture.bitmap.thumbnail(52, 28)
         try:
             photo = tk.PhotoImage(data=base64.b64encode(thumb.png(level=3)))
             self._thumb_photo = photo
-            holder = tk.Canvas(self.ctx_left, width=56, height=32, bg=T.BG,
+            holder = tk.Canvas(self.ctx_left, width=56, height=30, bg=T.PANEL,
                                highlightthickness=0, bd=0, cursor="hand2")
             holder.pack(side="left", padx=(0, 9))
-            draw_round_rect(holder, 1, 1, 55, 31, 7, fill=T.FIELD,
+            draw_round_rect(holder, 1, 1, 55, 29, 6, fill=T.FIELD,
                             outline=T.BORDER)
-            holder.create_image(28, 16, image=photo)
+            holder.create_image(28, 15, image=photo)
         except tk.TclError:
-            holder = tk.Frame(self.ctx_left, bg=T.FIELD, width=56, height=32)
+            holder = tk.Frame(self.ctx_left, bg=T.FIELD, width=56, height=30)
             holder.pack(side="left", padx=(0, 9))
 
         provider = self._provider
@@ -1114,22 +1311,25 @@ class Overlay(tk.Tk):
         else:
             status, color = "VISION", T.ACCENT
 
-        source = { "screen": "SCREEN", "region": "REGION",
-                   "window": "WINDOW" }.get(capture.source, capture.source.upper())
-        texts = tk.Frame(self.ctx_left, bg=T.BG)
+        source = { "screen": "LIVE SCREEN", "region": "REGION",
+                   "window": "WINDOW" }.get(capture.source,
+                                            capture.source.upper())
+        texts = tk.Frame(self.ctx_left, bg=T.PANEL)
         texts.pack(side="left")
         tk.Label(texts, text=f"{source}  {capture.bitmap.width}×{capture.bitmap.height}",
-                 bg=T.BG, fg=T.TEXT_SOFT, font=self.fonts.label_bold).pack(side="left")
-        tk.Label(texts, text="│", bg=T.BG, fg=T.FAINT,
+                 bg=T.PANEL, fg=T.TEXT_SOFT,
+                 font=self.fonts.label_bold).pack(side="left")
+        tk.Label(texts, text="•", bg=T.PANEL, fg=T.FAINT,
                  font=self.fonts.label).pack(side="left", padx=6)
-        tk.Label(texts, text=status, bg=T.BG, fg=color,
+        tk.Label(texts, text=status, bg=T.PANEL, fg=color,
                  font=self.fonts.label_bold).pack(side="left")
 
         self._micro_action(self.ctx_actions, "REMOVE",
                            self.callbacks.on_remove_capture, fg=T.DIM,
-                           hover=T.ERROR)
+                           hover=T.ERROR, bg=T.PANEL)
         self._micro_action(self.ctx_actions, "REGION",
-                           self.callbacks.on_region, fg=T.ACCENT)
+                           self.callbacks.on_region, fg=T.ACCENT,
+                           bg=T.PANEL)
 
     # -- show / hide -------------------------------------------------------
 
@@ -1211,7 +1411,7 @@ class Overlay(tk.Tk):
         self._voice_active = False
         self.voice_stage.stop()
         self.voice_panel.pack_forget()
-        self.mode_switch.pack(side="right", padx=(0, 8))
+        self.mode_switch.pack(side="right", padx=(0, 10))
         self.entry_wrap.pack(fill="x", padx=14, pady=(8, 0),
                              before=self.bottom_space)
         if self._mode == "ask":
@@ -1387,12 +1587,12 @@ class Overlay(tk.Tk):
             self.placeholder.place(x=32, rely=0.5, anchor="w")
 
     def _entry_focus_in(self, _event=None) -> None:
-        self.entry_wrap.configure(highlightbackground=T.ACCENT)
+        self.entry_wrap.set_focused(True)
         self.prompt_mark.configure(fg=T.ACCENT_HOVER)
         self._sync_placeholder()
 
     def _entry_focus_out(self, _event=None) -> None:
-        self.entry_wrap.configure(highlightbackground=T.BORDER_SOFT)
+        self.entry_wrap.set_focused(False)
         self.prompt_mark.configure(fg=T.ACCENT)
 
     def _submit_event(self, _event=None):
@@ -1480,6 +1680,7 @@ class Overlay(tk.Tk):
         self._busy = False
         self._set_answer_text("")
         self.answer_meta.configure(text="")
+        self.answer_tag.configure(text="ANALYSIS", fg=T.DIM)
         self.copy_link.pack_forget()
         self.stop_link.pack_forget()
         self.new_link.pack_forget()
@@ -1551,6 +1752,7 @@ class Overlay(tk.Tk):
         self._stream_seen = False
         self._answer_md = ""
         self._show_answer_panel()
+        self.answer_tag.configure(text="ANALYSIS", fg=T.DIM)
         self.answer_meta.configure(text=truncate(provider.display, 34)
                                    if provider else "")
         self.copy_link.pack_forget()
@@ -1605,6 +1807,7 @@ class Overlay(tk.Tk):
         self._stop_thinking()
         self._answer_md = markdown
         self.answer_meta.configure(text=f"{elapsed:.1f}s")
+        self.answer_tag.configure(text="ANALYSIS", fg=T.ACCENT)
         self.stop_link.pack_forget()
         self.copy_link.pack(side="right")
         self.speak_link.pack(side="right")
@@ -1623,6 +1826,7 @@ class Overlay(tk.Tk):
         self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
+        self.answer_tag.configure(text="ERROR", fg=T.ERROR)
         self._render_text([
             ("error_title", "Couldn’t get an answer\n"),
             ("body", message),
@@ -1646,6 +1850,7 @@ class Overlay(tk.Tk):
         self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
+        self.answer_tag.configure(text="STOPPED", fg=T.DIM)
         self._render_text([("muted", "Stopped.")])
         self.answer_text.configure(height=2)
         if retry:
@@ -1663,6 +1868,7 @@ class Overlay(tk.Tk):
         self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
+        self.answer_tag.configure(text="NOTICE", fg=T.WARN)
         self._render_text([
             ("notice_title", "This model can’t see screenshots\n"),
             ("body", f"{provider.name} works with text only, so the attached image "
@@ -1684,6 +1890,7 @@ class Overlay(tk.Tk):
         self.speak_link.pack_forget()
         self.new_link.pack_forget()
         self.answer_meta.configure(text="")
+        self.answer_tag.configure(text="SETUP", fg=T.WARN)
         detail = provider.issue or "Add a model so CursorAsk can answer questions."
         self._render_text([
             ("notice_title", "Connect a model\n"),

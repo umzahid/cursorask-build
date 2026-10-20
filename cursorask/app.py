@@ -233,6 +233,8 @@ class CursorAskApp:
         self.overlay = Overlay(
             self.callbacks,
             hotkey_text=pretty_hotkey(str(self.config.get("hotkey"))),
+            voice_hotkey_text=pretty_hotkey(
+                str(self.config.get("voice_hotkey") or DEFAULT_VOICE_HOTKEY)),
             hide_on_focus_loss=bool(self.config.get("hide_on_focus_loss")))
         self.overlay.report_callback_exception = self._tk_error
 

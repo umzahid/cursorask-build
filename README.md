@@ -6,12 +6,12 @@
 
 Built with Tkinter. Windows uses the standard library for capture/hotkeys; the voice agent bundles `numpy` + `sounddevice` on both platforms, and the macOS build adds Pillow, pynput and PyObjC. No Electron, no browser extension, no background screenshot loop.
 
-The compact chat/voice HUD takes visual cues from modern assistant concepts in the [Dribbble chatbot tag](https://dribbble.com/tags/chatbot) — a gradient voice orb, animated waveform, assistant avatar and a focused composer, rather than a full chat page.
+The compact chat/voice HUD takes visual cues from modern assistant concepts in the [Dribbble chatbot tag](https://dribbble.com/tags/chatbot) — a glowing voice orb, animated waveform, assistant avatar, rounded composer and a focused, typography-led hierarchy rather than a full chat page.
 
 ## Highlights
 
 - **Voice agent** — press the mic or `Ctrl + Alt + V` (`Control + Shift + V` on macOS), speak, and CursorAsk transcribes the question, asks your connected vision model about the screen, and can read the answer aloud. No audio is recorded until you trigger it.
-- **Compact HUD UI** — a 625 × 175 px neon panel at 125 % scaling (500 logical px wide), with a cyan/violet accent, status LED, micro-typography, an assistant avatar and a small answer panel. It grows into a voice orb/waveform stage when listening.
+- **Compact HUD UI** — a 625 × 191 px neon panel at 125 % scaling (500 logical px wide). The refined launcher has an assistant orb, stacked wordmark, model chip, rounded composer with an inline mic and circular submit button, a screenshot/context dock and a voice shortcut hint. It grows into the orb/waveform stage when listening.
 - **Cursor-first launcher** — a Spotlight-style box appears where your pointer is, on the monitor you are using.
 - **One global hotkey** — `Ctrl + Alt + Space` on Windows, `Control + Shift + Space` on macOS (avoids the macOS input-source shortcut); press it again to hide the box.
 - **Automatic screen context** — the screen (or the active window on Windows) is captured *before* the box appears, so it can never photograph itself. Attach, remove, recapture, or press `Ctrl + Alt + R` to drag-select just the region you want.
@@ -34,9 +34,9 @@ The compact chat/voice HUD takes visual cues from modern assistant concepts in t
 
 ### Windows
 
-Use **`CursorAsk-1.2.0-windows-x64-install.exe`** ([download](dist/CursorAsk-1.2.0-windows-x64-install.exe)). It installs for the current user, creates Desktop and Start-menu shortcuts, and can optionally start CursorAsk with Windows. No admin rights are required.
+Use **`CursorAsk-1.2.1-windows-x64-install.exe`** ([download](dist/CursorAsk-1.2.1-windows-x64-install.exe)). It installs for the current user, creates Desktop and Start-menu shortcuts, and can optionally start CursorAsk with Windows. No admin rights are required.
 
-If you prefer a portable app, extract **`CursorAsk-1.2.0-windows-x64.zip`** ([download](dist/CursorAsk-1.2.0-windows-x64.zip)) and run `app\CursorAsk.exe`; the included `Install CursorAsk.bat` creates shortcuts and an uninstaller.
+If you prefer a portable app, extract **`CursorAsk-1.2.1-windows-x64.zip`** ([download](dist/CursorAsk-1.2.1-windows-x64.zip)) and run `app\CursorAsk.exe`; the included `Install CursorAsk.bat` creates shortcuts and an uninstaller.
 
 > Unsigned builds can trigger SmartScreen once. Choose **More info → Run anyway**. Corporate Application Control policies may block installer binaries; use the portable zip in that case.
 
@@ -130,7 +130,7 @@ If nothing is running it says `CursorAsk is not running` and exits. This is the 
 
 ![CursorAsk voice stage](docs/voice.png)
 
-- Press the **mic orb** in the composer, or the global **voice hotkey** (`Ctrl + Alt + V` on Windows, `Control + Shift + V` on macOS). The launcher switches to a listening stage with a pulsing orb and live waveform.
+- Press the **mic orb** at the right edge of the composer ([close-up](docs/voice-location.png)), or the global **voice hotkey** (`Ctrl + Alt + V` on Windows, `Control + Shift + V` on macOS). The launcher switches to a listening stage with a pulsing orb and live waveform.
 - Speak naturally. After a short silence the recording stops automatically; press **Enter** to stop early or **Esc** to cancel. The microphone is open only during this stage.
 - CursorAsk captures the screen *before* showing the listening stage, transcribes the audio with OpenAI, fills the question, and asks your connected model with the screenshot attached.
 - If **Speak answers aloud** is on, the final answer is read back using OpenAI text-to-speech. Use the **SPEAK** action on any answer to replay it, or **Stop** to silence it.
@@ -247,8 +247,8 @@ powershell -ExecutionPolicy Bypass -File .\release\build_windows.ps1
 
 Outputs:
 
-- `dist\CursorAsk-1.2.0-windows-x64.zip` — portable app plus `Install CursorAsk.bat` and uninstaller.
-- `dist\CursorAsk-1.2.0-windows-x64-install.exe` — one-click, per-user installer built from the staged package.
+- `dist\CursorAsk-1.2.1-windows-x64.zip` — portable app plus `Install CursorAsk.bat` and uninstaller.
+- `dist\CursorAsk-1.2.1-windows-x64-install.exe` — one-click, per-user installer built from the staged package.
 
 The build installs PyInstaller plus `numpy` and `sounddevice` into `build\pylibs` and bundles the icon, voice audio libraries, assets and version information. The installer copies to `%LOCALAPPDATA%\Programs\CursorAsk`, creates shortcuts, and never needs admin rights. An optional Inno Setup recipe is in `release\windows\CursorAsk.iss` for teams that prefer a conventional compiler.
 
@@ -260,7 +260,7 @@ Run this **on a Mac** (PyInstaller cannot cross-compile a `.app`):
 bash release/build_macos.sh
 ```
 
-Outputs `dist/CursorAsk.app`, `dist/CursorAsk-1.2.0-macos-<arch>.zip` and `.dmg`. The script creates the `.icns`, installs the pinned dependencies, runs the tests, and builds the bundle.
+Outputs `dist/CursorAsk.app`, `dist/CursorAsk-1.2.1-macos-<arch>.zip` and `.dmg`. The script creates the `.icns`, installs the pinned dependencies, runs the tests, and builds the bundle.
 
 For a Gatekeeper-clean download, set a Developer ID identity and Apple notarization credentials:
 
@@ -325,7 +325,7 @@ python -c "from cursorask import winutil; print(winutil.enable_dpi_awareness(), 
 
 **Voice transcribes but doesn’t speak.** Check **Speak answers aloud** in Settings, the output device/volume, and the OpenAI key. The **SPEAK** action can replay any answer manually. Stop an answer with **Stop**.
 
-**macOS: the hotkey does nothing.** Open **System Settings → Privacy & Security → Accessibility** and enable CursorAsk (and the terminal, when running from source). Some macOS versions also need **Input Monitoring**. Quit and reopen the app after granting access. On macOS the default is **Control + Shift + Space** — Control + Option + Space is reserved by macOS for switching input sources. Existing 1.1.0 configs that still have `ctrl+alt+space` or `ctrl+alt+r` are migrated automatically by 1.2.0.
+**macOS: the hotkey does nothing.** Open **System Settings → Privacy & Security → Accessibility** and enable CursorAsk (and the terminal, when running from source). Some macOS versions also need **Input Monitoring**. Quit and reopen the app after granting access. On macOS the default is **Control + Shift + Space** — Control + Option + Space is reserved by macOS for switching input sources. Existing 1.1.0 configs that still have `ctrl+alt+space` or `ctrl+alt+r` are migrated automatically by 1.2.1.
 
 **macOS: screenshots are black or only show the wallpaper.** Grant **Screen Recording**, then quit and reopen CursorAsk. macOS applies the permission only to newly launched processes. Check the toast or `~/Library/Logs/CursorAsk/cursorask.log`.
 
